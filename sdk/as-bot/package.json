@@ -1,0 +1,11 @@
+{
+  "name": "ai-arena-as-bot",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "asc index.ts --outFile build/my_bot.wasm --optimize --noAssert --runtime stub"
+  },
+  "devDependencies": {
+    "assemblyscript": "^0.27.31"
+  }
+}

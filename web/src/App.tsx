@@ -1,0 +1,560 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Crown,
+  Crosshair,
+  History,
+  Plus,
+  Radio,
+  Skull,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { ArenaAudio } from './audio';
+import { BotDrawer } from './components/BotDrawer';
+import { ChangelogModal, LATEST_CHANGELOG_VERSION } from './components/ChangelogModal';
+import { Minimap } from './components/Minimap';
+import { ArenaRenderer, MinimapPulse } from './renderer';
+import { CameraState, KillFeedItem, SavedBotCreds, WorldSnapshot } from './types';
+
+const STORAGE_KEY = 'ai_arena_saved_bots_v1';
+const OWNER_KEY_STORAGE = 'ai_arena_owner_key_v1';
+const SEEN_CHANGELOG_KEY = 'ai_arena_seen_changelog';
+
+function loadSavedBots(): SavedBotCreds[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function getOrCreateOwnerKey(): string {
+  const existing = localStorage.getItem(OWNER_KEY_STORAGE);
+  if (existing && existing.length >= 8) return existing;
+  const generated =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? `owner-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
+      : `owner-${Math.random().toString(36).slice(2, 14)}${Date.now().toString(36)}`;
+  localStorage.setItem(OWNER_KEY_STORAGE, generated);
+  return generated;
+}
+
+function formatUs(us: number): string {
+  if (!Number.isFinite(us) || us <= 0) return '<1μs';
+  if (us < 10) return `${us.toFixed(1)}μs`;
+  if (us < 1000) return `${Math.round(us)}μs`;
+  return `${(us / 1000).toFixed(2)}ms`;
+}
+
+function usColorClass(us: number): string {
+  if (us < 100) return 'text-emerald-300/90';
+  if (us < 500) return 'text-amber-300/90';
+  return 'text-rose-300/90';
+}
+
+export function App() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rendererRef = useRef<ArenaRenderer | null>(null);
+  const audioRef = useRef<ArenaAudio>(new ArenaAudio());
+
+  const [ownerKey] = useState<string>(getOrCreateOwnerKey);
+  const [snapshot, setSnapshot] = useState<WorldSnapshot | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [followBotId, setFollowBotId] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const [hasUnreadChangelog, setHasUnreadChangelog] = useState(
+    () => localStorage.getItem(SEEN_CHANGELOG_KEY) !== LATEST_CHANGELOG_VERSION,
+  );
+  const [muted, setMuted] = useState(false);
+  const [savedBots, setSavedBots] = useState<SavedBotCreds[]>(loadSavedBots);
+  const [killFeed, setKillFeed] = useState<KillFeedItem[]>([]);
+  const [camera, setCamera] = useState<CameraState>({ x: 3200, y: 3200, zoom: 0.72 });
+  const [pulses, setPulses] = useState<MinimapPulse[]>([]);
+
+  const myBotIds = useMemo(() => new Set(savedBots.map((b) => b.id)), [savedBots]);
+  const hasAutoFocused = useRef(false);
+  const seenBuildId = useRef<string | null>(null);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(savedBots));
+    rendererRef.current?.setMyBotIds(savedBots.map((b) => b.id));
+  }, [savedBots]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let lastCamSync = 0;
+
+    const renderer = new ArenaRenderer(canvas, audioRef.current, {
+      onCameraUpdate: (cam, activePulses) => {
+        const now = performance.now();
+        if (now - lastCamSync > 66) {
+          lastCamSync = now;
+          setCamera(cam);
+          setPulses(activePulses);
+        }
+      },
+      onFollowBroken: () => setFollowBotId(null),
+      onBotClicked: (id) => setFollowBotId(id),
+    });
+    renderer.setMyBotIds(savedBots.map((b) => b.id));
+    rendererRef.current = renderer;
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setChangelogOpen(false);
+        setFollowBotId(null);
+        renderer.setFollowBot(null);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      renderer.destroy();
+      rendererRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let reconnectTimer = 0;
+    let disposed = false;
+
+    const connect = () => {
+      if (disposed) return;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      ws.onopen = () => setConnected(true);
+      ws.onclose = () => {
+        setConnected(false);
+        if (!disposed) {
+          reconnectTimer = window.setTimeout(connect, 1500);
+        }
+      };
+      ws.onmessage = (msg) => {
+        const data = JSON.parse(msg.data) as WorldSnapshot;
+        if (data.build_id) {
+          if (seenBuildId.current && seenBuildId.current !== data.build_id) {
+            window.location.reload();
+            return;
+          }
+          seenBuildId.current = data.build_id;
+        }
+        rendererRef.current?.pushSnapshot(data);
+        setSnapshot(data);
+
+        if (!hasAutoFocused.current && data.leaderboard.length > 0) {
+          hasAutoFocused.current = true;
+          const leaderId = data.leaderboard[0].id;
+          setFollowBotId(leaderId);
+          rendererRef.current?.setFollowBot(leaderId);
+        }
+
+        const feedEvents = data.events.filter(
+          (e) => e.kind === 'kill' || e.kind === 'airdrop_broken',
+        );
+        if (feedEvents.length > 0) {
+          const now = Date.now();
+          setKillFeed((prev) => {
+            const added: KillFeedItem[] = feedEvents.map((e, i) =>
+              e.kind === 'kill'
+                ? {
+                    id: `${data.t}-${i}-${now}`,
+                    killerName: e.killer_name,
+                    victimName: e.victim_name,
+                    killerColor: e.killer_color,
+                    victimColor: e.victim_color,
+                    bounty: Math.round(e.bounty),
+                    assistCount: e.assist_count,
+                    killerStreak: e.killer_streak,
+                    victimStreak: e.victim_streak,
+                    createdAt: now,
+                  }
+                : {
+                    id: `${data.t}-ad-${i}-${now}`,
+                    killerName: e.breaker_name,
+                    victimName: '星核空投宝箱',
+                    killerColor: e.breaker_color,
+                    victimColor: '#fde047',
+                    bounty: Math.round(e.bounty),
+                    assistCount: 0,
+                    createdAt: now,
+                  },
+            );
+            return [...added, ...prev].slice(0, 4);
+          });
+        }
+      };
+    };
+
+    connect();
+    const feedCleaner = window.setInterval(() => {
+      const cutoff = Date.now() - 4500;
+      setKillFeed((prev) => prev.filter((item) => item.createdAt > cutoff));
+    }, 1000);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(reconnectTimer);
+      window.clearInterval(feedCleaner);
+      ws?.close();
+    };
+  }, []);
+
+  const focusBot = (id: string | null) => {
+    audioRef.current.unlock();
+    setFollowBotId(id);
+    rendererRef.current?.setFollowBot(id);
+  };
+
+  const openChangelog = () => {
+    setChangelogOpen(true);
+    setHasUnreadChangelog(false);
+    localStorage.setItem(SEEN_CHANGELOG_KEY, LATEST_CHANGELOG_VERSION);
+  };
+
+  const toggleMute = () => {
+    audioRef.current.unlock();
+    const next = !muted;
+    setMuted(next);
+    audioRef.current.setMuted(next);
+  };
+
+  const followedBot = useMemo(
+    () => snapshot?.bots.find((b) => b.id === followBotId) ?? null,
+    [snapshot, followBotId],
+  );
+
+  const rankedBots = useMemo(() => {
+    if (!snapshot) return [];
+    if (snapshot.bots.length > 0) {
+      return [...snapshot.bots].sort((a, b) => b.energy - a.energy);
+    }
+    return snapshot.leaderboard;
+  }, [snapshot]);
+
+  const topTenBots = useMemo(() => rankedBots.slice(0, 10), [rankedBots]);
+  const myExtraRankedBots = useMemo(
+    () =>
+      rankedBots
+        .slice(10)
+        .map((entry, idx) => ({ entry, rank: idx + 11 }))
+        .filter(({ entry }) => myBotIds.has(entry.id)),
+    [rankedBots, myBotIds],
+  );
+
+  const leaderId = rankedBots[0]?.id ?? null;
+
+  const renderLeaderboardRow = (entry: (typeof rankedBots)[number], rank: number) => {
+    const isFollowed = followBotId === entry.id;
+    const isMine = myBotIds.has(entry.id);
+    const rankBadge = isMine
+      ? 'text-amber-300 font-black'
+      : rank === 1
+        ? 'text-amber-300 font-black'
+        : rank === 2
+          ? 'text-slate-200 font-bold'
+          : rank === 3
+            ? 'text-orange-300 font-bold'
+            : 'text-slate-500 font-semibold';
+
+    const rowStyle = isMine
+      ? isFollowed
+        ? 'bg-gradient-to-r from-amber-500/30 via-amber-400/15 to-cyan-500/10 border-amber-300/80 shadow-[inset_3px_0_0_#fbbf24,0_0_14px_rgba(251,191,36,0.2)]'
+        : 'bg-gradient-to-r from-amber-500/20 via-amber-400/10 to-transparent border-amber-400/45 shadow-[inset_3px_0_0_#fbbf24] hover:from-amber-500/28'
+      : isFollowed
+        ? 'bg-cyan-500/20 border-cyan-400/50'
+        : 'hover:bg-slate-800/70 border-transparent';
+
+    return (
+      <button
+        key={entry.id}
+        onClick={() => focusBot(entry.id)}
+        className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-xl text-left transition cursor-pointer border ${rowStyle}`}
+      >
+        <span className={`w-6 text-[11px] font-mono ${rankBadge}`}>#{rank}</span>
+        <span
+          className="w-2.5 h-2.5 rounded-full shrink-0"
+          style={{ backgroundColor: entry.color, boxShadow: `0 0 8px ${entry.color}` }}
+        />
+        <span
+          className={`flex-1 text-xs truncate ${
+            isMine ? 'font-bold text-amber-100' : 'font-semibold text-slate-100'
+          }`}
+        >
+          {entry.name}
+          {(entry.streak ?? 0) >= 3 && (
+            <span
+              className={`ml-1 px-1 py-0.2 rounded font-mono text-[9px] font-bold ${
+                (entry.streak ?? 0) >= 10
+                  ? 'bg-amber-400/25 text-amber-200 border border-amber-300/60'
+                  : (entry.streak ?? 0) >= 6
+                    ? 'bg-orange-500/25 text-orange-200 border border-orange-400/50'
+                    : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
+              }`}
+              title={`当前单命连杀 ${entry.streak} 人`}
+            >
+              🔥{entry.streak}
+            </span>
+          )}
+          {isMine && (
+            <span className="ml-1.5 px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-extrabold text-[9px]">
+              我
+            </span>
+          )}
+        </span>
+        <span className="w-14 text-right text-[11px] font-mono text-slate-300">
+          <span className="text-emerald-300">{entry.kills}</span>
+          <span className="text-slate-600">/</span>
+          <span className="text-rose-300">{entry.deaths}</span>
+          <span className="text-slate-600">/</span>
+          <span className="text-sky-300">{entry.assists}</span>
+        </span>
+        <span
+          className={`w-12 text-right text-[10px] font-mono ${usColorClass(entry.avg_us)}`}
+          title="单帧决策平均耗时（微秒）"
+        >
+          {formatUs(entry.avg_us)}
+        </span>
+        <span
+          className={`w-10 text-right text-xs font-mono font-bold ${
+            isMine ? 'text-amber-300' : 'text-cyan-300'
+          }`}
+        >
+          {Math.round(entry.energy)}
+        </span>
+      </button>
+    );
+  };
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-[#040714]">
+      <canvas ref={canvasRef} className="block w-full h-full cursor-grab active:cursor-grabbing" />
+
+      {/* Top-Left: Brand Status + Live KDA Leaderboard */}
+      <div className="fixed top-4 left-4 z-20 flex flex-col gap-2.5 w-[388px] max-w-[calc(100vw-2rem)]">
+        <div className="inline-flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-950/78 backdrop-blur-md border border-sky-400/25 shadow-[0_0_25px_rgba(0,240,255,0.14)]">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-cyan-400" />
+            <span className="font-extrabold tracking-wider text-sm bg-gradient-to-r from-cyan-300 via-sky-200 to-fuchsia-300 bg-clip-text text-transparent">
+              AI ARENA
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-[11px] text-slate-300">
+            <span className="flex items-center gap-1">
+              <Radio className={`w-3 h-3 ${connected ? 'text-emerald-400 animate-pulse' : 'text-rose-400'}`} />
+              {connected ? '24H 激战' : '重连中'}
+            </span>
+            {snapshot && (
+              <span className="text-slate-400">
+                · 玩家 <b className="text-amber-300">{snapshot.player_count}</b>
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-2xl bg-slate-950/76 backdrop-blur-md border border-sky-400/25 shadow-[0_0_30px_rgba(0,240,255,0.12)] overflow-hidden">
+          <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-800/80">
+            <div className="flex items-center gap-1.5">
+              <Crown className="w-4 h-4 text-amber-300" />
+              <span className="text-xs font-bold tracking-wider text-slate-100 uppercase">
+                实时霸主榜 · LIVE
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400 pr-0.5">
+              <span className="w-14 text-right">K/D/A</span>
+              <span className="w-12 text-right">耗时</span>
+              <span className="w-10 text-right">能量</span>
+            </div>
+          </div>
+          <div className="p-1.5 space-y-0.5">
+            {topTenBots.map((entry, idx) => renderLeaderboardRow(entry, idx + 1))}
+            {myExtraRankedBots.length > 0 && (
+              <>
+                <div className="flex items-center gap-2 px-2 py-1 text-[10px] text-amber-300/75 select-none">
+                  <span className="flex-1 border-t border-dashed border-amber-400/35" />
+                  <span>我的排名</span>
+                  <span className="flex-1 border-t border-dashed border-amber-400/35" />
+                </div>
+                {myExtraRankedBots.map(({ entry, rank }) => renderLeaderboardRow(entry, rank))}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Top-Center Active Airdrop Alert Banner */}
+      {snapshot?.airdrop && (
+        <button
+          onClick={() => {
+            audioRef.current.unlock();
+            rendererRef.current?.focusWorldPoint(snapshot.airdrop!.x, snapshot.airdrop!.y);
+          }}
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-full bg-amber-500/20 hover:bg-amber-500/30 backdrop-blur-md border border-amber-300/60 shadow-[0_0_24px_rgba(250,204,21,0.35)] text-xs font-bold text-amber-200 flex items-center gap-2 transition cursor-pointer"
+        >
+          <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" />
+          {snapshot.airdrop.state === 1
+            ? `星核空投预警 · ${snapshot.airdrop.timer.toFixed(1)}s 后降落（点击直飞）`
+            : `星核宝箱已落地 · 剩余耐久 ${Math.ceil(snapshot.airdrop.hp)}（点击围观团战）`}
+        </button>
+      )}
+
+      {/* Top-Right: Live Kill Feed (auto-hides when right drawer opens) */}
+      {!drawerOpen && killFeed.length > 0 && (
+        <div className="fixed top-4 right-4 z-20 flex flex-col items-end gap-1.5 pointer-events-none max-w-sm">
+          {killFeed.map((item) => (
+            <div
+              key={item.id}
+              className="px-3 py-1.5 rounded-xl bg-slate-950/76 backdrop-blur-md border border-slate-800/90 text-xs flex items-center gap-1.5 shadow-lg"
+            >
+              <Skull className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <span className="font-semibold truncate max-w-[96px]" style={{ color: item.killerColor }}>
+                {item.killerName}
+              </span>
+              {item.assistCount > 0 && (
+                <span className="text-[10px] text-sky-300/90 font-mono">+{item.assistCount}助</span>
+              )}
+              <span className="text-slate-500">击碎</span>
+              <span className="font-semibold truncate max-w-[96px]" style={{ color: item.victimColor }}>
+                {item.victimName}
+              </span>
+              {(item.victimStreak ?? 0) >= 3 && (
+                <span className="px-1.5 py-0.2 rounded bg-amber-400/20 border border-amber-300/50 text-amber-200 text-[10px] font-bold">
+                  终结{item.victimStreak}连杀
+                </span>
+              )}
+              <span className="font-mono text-[11px] text-amber-300 ml-1">+{item.bounty}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Bottom-Right Radar Minimap */}
+      {!drawerOpen && (
+        <div className="fixed bottom-4 right-4 z-20">
+          <Minimap
+            snapshot={snapshot}
+            camera={camera}
+            pulses={pulses}
+            myBotIds={myBotIds}
+            onJump={(x, y) => {
+              audioRef.current.unlock();
+              rendererRef.current?.focusWorldPoint(x, y);
+            }}
+          />
+        </div>
+      )}
+
+      {/* Bottom Center Spectate HUD + Main Deploy CTA */}
+      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2.5">
+        {followedBot && (
+          <div className="px-4 py-1.5 rounded-full bg-slate-950/84 backdrop-blur-md border border-cyan-400/35 text-xs flex items-center gap-3 shadow-lg">
+            <span className="flex items-center gap-1.5 font-semibold text-white">
+              <span
+                className="w-2.5 h-2.5 rounded-full"
+                style={{ backgroundColor: followedBot.color, boxShadow: `0 0 8px ${followedBot.color}` }}
+              />
+              {followedBot.name}
+            </span>
+            <span className="text-cyan-300 font-mono font-bold">
+              能量 {Math.round(followedBot.energy)}
+            </span>
+            <span className="font-mono text-slate-300">
+              KDA <b className="text-emerald-300">{followedBot.kills}</b>/
+              <b className="text-rose-300">{followedBot.deaths}</b>/
+              <b className="text-sky-300">{followedBot.assists}</b>
+            </span>
+            <span className={`font-mono ${usColorClass(followedBot.avg_us)}`}>
+              {formatUs(followedBot.avg_us)}
+            </span>
+            <span className="text-slate-400 font-mono">存活 {Math.floor(followedBot.alive_sec)}s</span>
+            <button
+              onClick={() => focusBot(null)}
+              className="text-slate-400 hover:text-white underline text-[11px] cursor-pointer"
+            >
+              自由视角
+            </button>
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-slate-950/82 backdrop-blur-xl border border-sky-400/25 shadow-[0_0_35px_rgba(0,240,255,0.16)]">
+          <button
+            onClick={() => leaderId && focusBot(leaderId)}
+            className="px-3 py-2 rounded-xl text-xs font-semibold text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <Crown className="w-3.5 h-3.5" /> 追榜一
+          </button>
+
+          {savedBots.length > 0 && (
+            <button
+              onClick={() => focusBot(savedBots[0].id)}
+              className="px-3 py-2 rounded-xl text-xs font-semibold text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Crosshair className="w-3.5 h-3.5" /> 找我的 AI
+            </button>
+          )}
+
+          <button
+            onClick={() => {
+              audioRef.current.unlock();
+              setDrawerOpen(true);
+            }}
+            className="px-5 py-2 rounded-xl text-xs font-extrabold text-slate-950 bg-gradient-to-r from-cyan-400 via-sky-300 to-teal-300 hover:from-cyan-300 hover:to-teal-200 shadow-[0_0_24px_rgba(34,211,238,0.45)] flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            {savedBots.length > 0 ? `管理 / 投放 AI (${savedBots.length}/2)` : '投放我的 AI'}
+          </button>
+
+          <button
+            onClick={openChangelog}
+            className="relative p-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 transition cursor-pointer"
+            title="查看战场更新日志"
+          >
+            <History className="w-4 h-4 text-sky-300" />
+            {hasUnreadChangelog && (
+              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]" />
+            )}
+          </button>
+
+          <button
+            onClick={toggleMute}
+            className="p-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 transition cursor-pointer"
+            title={muted ? '开启战场音效' : '静音'}
+          >
+            {muted ? <VolumeX className="w-4 h-4 text-slate-500" /> : <Volume2 className="w-4 h-4 text-cyan-300" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Right Slide-Over AI Command Drawer */}
+      <BotDrawer
+        open={drawerOpen}
+        ownerKey={ownerKey}
+        savedBots={savedBots}
+        onClose={() => setDrawerOpen(false)}
+        onBotCreated={(creds, replacedId) => {
+          setSavedBots((prev) => {
+            const filtered = prev.filter((b) => b.id !== creds.id && b.id !== replacedId);
+            return [creds, ...filtered].slice(0, 2);
+          });
+        }}
+        onBotUpdated={(creds) => {
+          setSavedBots((prev) => prev.map((b) => (b.id === creds.id ? creds : b)));
+        }}
+        onBotDeleted={(id) => {
+          setSavedBots((prev) => prev.filter((b) => b.id !== id));
+          if (followBotId === id) focusBot(null);
+        }}
+        onFocusBot={(id) => focusBot(id)}
+      />
+
+      <ChangelogModal open={changelogOpen} onClose={() => setChangelogOpen(false)} />
+    </div>
+  );
+}

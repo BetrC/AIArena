@@ -1,0 +1,18 @@
+# Rust & WASM build artifacts
+server/target/
+sdk/rust-bot/target/
+
+# Frontend & AssemblyScript build artifacts
+web/node_modules/
+web/dist/
+*.tsbuildinfo
+sdk/as-bot/node_modules/
+sdk/as-bot/build/
+
+# Runtime player data, credentials & snapshots (never commit)
+server/data/
+arena_snapshot.zip
+
+# OS & editor files
+.DS_Store
+Thumbs.db

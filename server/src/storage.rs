@@ -1,0 +1,194 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+#[derive(Clone, Debug)]
+pub struct StoredBotRecord {
+    pub id: String,
+    pub owner_key: String,
+    pub name: String,
+    pub color: String,
+    pub shape: String,
+    pub token: String,
+    pub version: u32,
+}
+
+pub struct BotStorage {
+    conn: Connection,
+    wasm_dir: PathBuf,
+}
+
+impl BotStorage {
+    pub fn open(data_dir: &Path) -> Result<Self, String> {
+        let wasm_dir = data_dir.join("wasms");
+        fs::create_dir_all(&wasm_dir).map_err(|err| format!("创建存储目录失败: {err}"))?;
+
+        let db_path = data_dir.join("arena.db");
+        let conn = Connection::open(db_path).map_err(|err| format!("打开数据库失败: {err}"))?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS bots (
+                id TEXT PRIMARY KEY,
+                owner_key TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL,
+                color TEXT NOT NULL,
+                shape TEXT NOT NULL,
+                token TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );",
+        )
+        .map_err(|err| format!("初始化数据表失败: {err}"))?;
+        let _ = conn.execute(
+            "ALTER TABLE bots ADD COLUMN owner_key TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+
+        Ok(Self { conn, wasm_dir })
+    }
+
+    pub fn insert_bot(&self, record: &StoredBotRecord, wasm_bytes: &[u8]) -> Result<(), String> {
+        let path = self.wasm_path(&record.id);
+        fs::write(&path, wasm_bytes).map_err(|err| format!("保存 .wasm 文件失败: {err}"))?;
+
+        let now = unix_now();
+        self.conn
+            .execute(
+                "INSERT INTO bots (id, owner_key, name, color, shape, token, version, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    record.id,
+                    record.owner_key,
+                    record.name,
+                    record.color,
+                    record.shape,
+                    record.token,
+                    record.version,
+                    now,
+                    now
+                ],
+            )
+            .map_err(|err| format!("写入 AI 记录失败: {err}"))?;
+        Ok(())
+    }
+
+    pub fn update_bot(
+        &self,
+        record: &StoredBotRecord,
+        wasm_bytes: Option<&[u8]>,
+    ) -> Result<(), String> {
+        if let Some(bytes) = wasm_bytes {
+            let path = self.wasm_path(&record.id);
+            fs::write(&path, bytes).map_err(|err| format!("覆盖 .wasm 文件失败: {err}"))?;
+        }
+        let now = unix_now();
+        self.conn
+            .execute(
+                "UPDATE bots SET name = ?1, color = ?2, shape = ?3, version = ?4, updated_at = ?5 WHERE id = ?6",
+                params![record.name, record.color, record.shape, record.version, now, record.id],
+            )
+            .map_err(|err| format!("更新 AI 记录失败: {err}"))?;
+        Ok(())
+    }
+
+    pub fn delete_bot(&self, id: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM bots WHERE id = ?1", params![id])
+            .map_err(|err| format!("删除 AI 记录失败: {err}"))?;
+        let path = self.wasm_path(id);
+        if path.exists() {
+            let _ = fs::remove_file(path);
+        }
+        Ok(())
+    }
+
+    pub fn find_bot(&self, id: &str) -> Result<Option<StoredBotRecord>, String> {
+        self.conn
+            .query_row(
+                "SELECT id, owner_key, name, color, shape, token, version FROM bots WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(StoredBotRecord {
+                        id: row.get(0)?,
+                        owner_key: row.get(1)?,
+                        name: row.get(2)?,
+                        color: row.get(3)?,
+                        shape: row.get(4)?,
+                        token: row.get(5)?,
+                        version: row.get(6)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|err| format!("查询 AI 记录失败: {err}"))
+    }
+
+    pub fn list_bots_by_owner(&self, owner_key: &str) -> Result<Vec<StoredBotRecord>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, owner_key, name, color, shape, token, version FROM bots WHERE owner_key = ?1 ORDER BY created_at ASC")
+            .map_err(|err| format!("查询玩家 AI 列表失败: {err}"))?;
+        let rows = stmt
+            .query_map(params![owner_key], |row| {
+                Ok(StoredBotRecord {
+                    id: row.get(0)?,
+                    owner_key: row.get(1)?,
+                    name: row.get(2)?,
+                    color: row.get(3)?,
+                    shape: row.get(4)?,
+                    token: row.get(5)?,
+                    version: row.get(6)?,
+                })
+            })
+            .map_err(|err| format!("读取玩家 AI 列表失败: {err}"))?;
+
+        let mut list = Vec::new();
+        for row in rows {
+            list.push(row.map_err(|err| format!("解析玩家 AI 失败: {err}"))?);
+        }
+        Ok(list)
+    }
+
+    pub fn load_all_bots(&self) -> Result<Vec<(StoredBotRecord, Vec<u8>)>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, owner_key, name, color, shape, token, version FROM bots ORDER BY created_at ASC")
+            .map_err(|err| format!("准备查询失败: {err}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(StoredBotRecord {
+                    id: row.get(0)?,
+                    owner_key: row.get(1)?,
+                    name: row.get(2)?,
+                    color: row.get(3)?,
+                    shape: row.get(4)?,
+                    token: row.get(5)?,
+                    version: row.get(6)?,
+                })
+            })
+            .map_err(|err| format!("读取 AI 列表失败: {err}"))?;
+
+        let mut loaded = Vec::new();
+        for row in rows {
+            let record = row.map_err(|err| format!("解析 AI 记录失败: {err}"))?;
+            let path = self.wasm_path(&record.id);
+            if let Ok(bytes) = fs::read(&path) {
+                loaded.push((record, bytes));
+            }
+        }
+        Ok(loaded)
+    }
+
+    fn wasm_path(&self, id: &str) -> PathBuf {
+        self.wasm_dir.join(format!("{id}.wasm"))
+    }
+}
+
+pub fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
