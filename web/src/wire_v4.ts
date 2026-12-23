@@ -157,7 +157,7 @@ export class WireV4Decoder {
           bot.y = Math.max(0, Math.min(this.arenaSize, bot.y + bot.vy * elapsedSec));
         }
         if (bot.orbit_slots > 0) {
-          bot.orbit_angle = (bot.orbit_angle + elapsedSec * 2.4) % (Math.PI * 2);
+          bot.orbit_angle = (bot.orbit_angle + elapsedSec * 2.6) % (Math.PI * 2);
         }
       }
     }
@@ -517,6 +517,7 @@ export class WireV4Decoder {
       o += 2;
       const ttl = dv.getUint16(o, true) * 0.1;
       o += 2;
+      const kind = dv.getUint8(o++);
       vortices.push({
         id,
         owner_id: this.metaBySid.get(ownerSid)?.id ?? '',
@@ -524,6 +525,7 @@ export class WireV4Decoder {
         y,
         r,
         ttl,
+        kind,
       });
     }
 

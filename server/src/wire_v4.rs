@@ -618,6 +618,7 @@ impl ClientWireV4 {
             buf.extend_from_slice(&q_u16(v.y).to_le_bytes());
             buf.extend_from_slice(&q_u16(v.r).to_le_bytes());
             buf.extend_from_slice(&((v.ttl.max(0.0) * 10.0).round().min(65535.0) as u16).to_le_bytes());
+            buf.push(v.kind);
         }
 
         if !filtered_events.is_empty() {

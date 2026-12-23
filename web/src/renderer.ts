@@ -103,6 +103,7 @@ interface BotFxState {
   renderY: number;
   renderAim: number;
   renderR: number;
+  renderOrbitAngle: number;
   hitFlash: number;
   eatPulse: number;
   recoil: number;
@@ -271,6 +272,7 @@ export class ArenaRenderer {
           renderY: bot.y,
           renderAim: bot.aim,
           renderR: bot.r,
+          renderOrbitAngle: bot.orbit_angle,
           hitFlash: 0,
           eatPulse: 0,
           recoil: 0,
@@ -934,6 +936,7 @@ export class ArenaRenderer {
         }
         fx.renderR += (bot.r - fx.renderR) * rAlpha;
         fx.renderAim = lerpAngle(fx.renderAim, bot.aim, aimAlpha);
+        fx.renderOrbitAngle = (fx.renderOrbitAngle + 2.6 * dt) % (Math.PI * 2);
         fx.hitFlash = Math.max(0, fx.hitFlash - dt);
         fx.eatPulse = Math.max(0, fx.eatPulse - dt * 3.4);
         fx.recoil = Math.max(0, fx.recoil - dt * 32);
@@ -1505,19 +1508,27 @@ export class ArenaRenderer {
       ctx.save();
       ctx.globalAlpha = fade;
 
+      const isFire = v.kind === 1;
       const disc = ctx.createRadialGradient(v.x, v.y, 6, v.x, v.y, v.r);
-      disc.addColorStop(0, 'rgba(15, 5, 35, 0.96)');
-      disc.addColorStop(0.28, 'rgba(126, 34, 206, 0.55)');
-      disc.addColorStop(0.68, 'rgba(168, 85, 247, 0.22)');
-      disc.addColorStop(1, 'rgba(168, 85, 247, 0)');
+      if (isFire) {
+        disc.addColorStop(0, 'rgba(255, 237, 213, 0.52)');
+        disc.addColorStop(0.32, 'rgba(249, 115, 22, 0.45)');
+        disc.addColorStop(0.72, 'rgba(244, 63, 94, 0.26)');
+        disc.addColorStop(1, 'rgba(244, 63, 94, 0)');
+      } else {
+        disc.addColorStop(0, 'rgba(15, 5, 35, 0.96)');
+        disc.addColorStop(0.28, 'rgba(126, 34, 206, 0.55)');
+        disc.addColorStop(0.68, 'rgba(168, 85, 247, 0.22)');
+        disc.addColorStop(1, 'rgba(168, 85, 247, 0)');
+      }
       ctx.fillStyle = disc;
       ctx.beginPath();
       ctx.arc(v.x, v.y, v.r, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.translate(v.x, v.y);
-      ctx.rotate(t * 1.4 + v.id);
-      ctx.strokeStyle = 'rgba(216, 180, 254, 0.65)';
+      ctx.rotate((isFire ? -t * 1.1 : t * 1.4) + v.id);
+      ctx.strokeStyle = isFire ? 'rgba(253, 186, 116, 0.75)' : 'rgba(216, 180, 254, 0.65)';
       ctx.lineWidth = 2.4;
       for (let arm = 0; arm < 3; arm++) {
         const base = (arm / 3) * Math.PI * 2;
@@ -1752,8 +1763,8 @@ export class ArenaRenderer {
         ctx.moveTo(beamTailX * 0.3 + x * 0.7, beamTailY * 0.3 + y * 0.7);
         ctx.lineTo(x, y);
         ctx.stroke();
-      } else if (b.weapon === 4 || b.weapon === 6) {
-        const orbColor = b.weapon === 6 ? '#fb923c' : '#84cc16';
+      } else if (b.weapon === 4 || b.weapon === 6 || b.weapon === 15 || b.weapon === 17) {
+        const orbColor = b.weapon === 17 ? '#fb7185' : b.weapon === 15 ? '#f97316' : b.weapon === 6 ? '#fb923c' : '#84cc16';
         const pulse = 1 + Math.sin(now * 0.02 + b.id) * 0.16;
         const orbGlow = ctx.createRadialGradient(x, y, 2, x, y, 18 * pulse);
         orbGlow.addColorStop(0, '#ffffff');
@@ -2049,7 +2060,7 @@ export class ArenaRenderer {
         ctx.stroke();
 
         for (let i = 0; i < bot.orbit_slots; i++) {
-          const a = bot.orbit_angle + (i / bot.orbit_slots) * Math.PI * 2;
+          const a = (fx ? fx.renderOrbitAngle : bot.orbit_angle) + (i / bot.orbit_slots) * Math.PI * 2;
           const sx = rx + Math.cos(a) * orbitR;
           const sy = ry + Math.sin(a) * orbitR;
           const active = (bot.orbit_mask & (1 << i)) !== 0;

@@ -36,6 +36,9 @@ pub const WEAPON_MINIGUN: u8 = 11;
 pub const WEAPON_MINE: u8 = 12;
 pub const WEAPON_VORTEX: u8 = 13;
 pub const WEAPON_SIPHON: u8 = 14;
+pub const WEAPON_MORTAR: u8 = 15;
+pub const WEAPON_SHOCKWAVE: u8 = 16;
+pub const WEAPON_PLASMA_NOVA: u8 = 17;
 
 pub const ACTION_FIRE: u32 = 1 << 0;
 pub const ACTION_DASH: u32 = 1 << 1;
@@ -245,6 +248,7 @@ pub struct VortexSnapshot {
     pub y: f32,
     pub r: f32,
     pub ttl: f32,
+    pub kind: u8,
 }
 
 #[derive(Clone, Debug, Serialize)]

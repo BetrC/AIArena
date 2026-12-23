@@ -77,6 +77,7 @@ export interface VortexSnapshot {
   y: number;
   r: number;
   ttl: number;
+  kind?: number;
 }
 
 export interface CircleZone {
@@ -270,6 +271,9 @@ export const WEAPON_META: Record<number, { name: string; short: string; color: s
   12: { name: '定时星雷', short: '星雷', color: '#ef4444' },
   13: { name: '引力黑洞', short: '黑洞', color: '#a855f7' },
   14: { name: '吸血光矛', short: '吸血', color: '#ec4899' },
+  15: { name: '星陨迫击炮', short: '迫击', color: '#f97316' },
+  16: { name: '震荡脉冲', short: '震荡', color: '#22d3ee' },
+  17: { name: '裂变火海', short: '火海', color: '#fb7185' },
 };
 
 export const WEAPON_LEVEL_COLORS: Record<number, string> = {

@@ -39,8 +39,9 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [profile.release]
-opt-level = "z"
-lto = true
+opt-level = "s"
+lto = false
+codegen-units = 1
 panic = "abort"
 strip = true
 "#;
@@ -83,6 +84,8 @@ strip = true
                 "wasm32-unknown-unknown",
                 "--release",
                 "--offline",
+                "-j",
+                "1",
             ])
             .current_dir(&self.work_dir)
             .output()

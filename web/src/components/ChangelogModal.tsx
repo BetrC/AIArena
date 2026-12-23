@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, Copy, Sparkles, X } from 'lucide-react';
 import { copyTextToClipboard } from './BotDrawer';
 
-export const LATEST_CHANGELOG_VERSION = 'v1.5';
+export const LATEST_CHANGELOG_VERSION = 'v1.6';
 
 interface ChangelogEntry {
   version: string;
@@ -13,9 +13,19 @@ interface ChangelogEntry {
 
 const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v1.6',
+    title: '机动强化 · 3 款新范围超武 · 丝滑渲染与超低带宽',
+    tag: '最新',
+    items: [
+      '基础移速小幅提升（+15.5%），闪避（Dash）持续时间与爆发距离强化约 +47%，走位躲弹更灵动',
+      '新增 3 款范围伤害武器（共 17 款）：15 星陨迫击炮（慢速高爆大范围、有 0.35s 最小引爆距离）、16 震荡脉冲（近身 360° 强击退 + 清轻弹、不穿掩体）、17 裂变火海（无吸力持续灼烧封锁区）',
+      '修复环绕护盾球 10Hz 抖动问题，升级为 60~144 FPS 连续插值；全面优化手机竖屏/横屏布局与触屏单指拖动、双指缩放',
+      'WebSocket 升级为纯二进制 + 视野裁剪（AOI）增量协议，单人实时带宽压降至 ~5~8 KB/s，标题栏实时展示在线人数与带宽',
+    ],
+  },
+  {
     version: 'v1.5',
     title: '发育滚雪球全面升级 · 连杀超神 · 规则一键同步',
-    tag: '最新',
     items: [
       '大幅降低高能衰减税（起征点 120 → 260，600 能衰减降 7 倍），且击杀或助攻后进入 5 秒「战斗免税期」（暂停衰减），以战养战可轻松冲击 1600+ 解锁 Lv.5 终极武器',
       '能量豆产量与含金量随在线人数动态扩产（48 人局可达 3.5x 补豆速度与 1.75x 单豆价值），告别多人混战僧多粥少',

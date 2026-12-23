@@ -13,12 +13,12 @@ use crate::protocol::{
     VisibleEnemy, VisibleOrb, VisibleWeaponPickup, VortexSnapshot, WEAPON_ARC, WEAPON_BOOMERANG,
     WEAPON_CLUSTER, WEAPON_EMP, WEAPON_HOMING, WEAPON_MINE, WEAPON_MINIGUN, WEAPON_NOVA,
     WEAPON_PIERCER, WEAPON_PULSE, WEAPON_RAILGUN, WEAPON_RICOCHET, WEAPON_SHOTGUN, WEAPON_SIPHON,
-    WEAPON_VORTEX, WeaponPickupSnapshot, WorldSnapshot, arena_nebulae, arena_pillars, hash_u32,
+    WEAPON_MORTAR, WEAPON_PLASMA_NOVA, WEAPON_SHOCKWAVE, WEAPON_VORTEX, WeaponPickupSnapshot, WorldSnapshot, arena_nebulae, arena_pillars, hash_u32,
 };
 use crate::sandbox::WasmBotInstance;
 use crate::storage::unix_now;
 
-pub const ARENA_BUILD_ID: &str = "v4.8-smooth-10hz";
+pub const ARENA_BUILD_ID: &str = "v4.9-aoe-mobility";
 
 const MIN_ACTIVE_BOTS: usize = 8;
 const NORMAL_ORB_TARGET: usize = 360;
@@ -56,7 +56,7 @@ const ASSIST_ENERGY_REWARD: f32 = 20.0;
 
 const DASH_COST: f32 = 10.0;
 const DASH_COOLDOWN: f32 = 1.5;
-const DASH_DURATION: f32 = 0.2;
+const DASH_DURATION: f32 = 0.26;
 const SHIELD_DURATION: f32 = 3.0;
 const RESPAWN_DELAY: f32 = 3.0;
 const ASSIST_WINDOW_SEC: f32 = 6.0;
@@ -145,6 +145,8 @@ struct Bullet {
     chain_range: f32,
     vortex_radius: f32,
     vortex_duration: f32,
+    vortex_dps: f32,
+    vortex_kind: u8,
     siphon_ratio: f32,
     returning: bool,
     hit_ids: Vec<String>,
@@ -160,6 +162,7 @@ struct VortexField {
     ttl: f32,
     tick_acc: f32,
     dps: f32,
+    kind: u8,
 }
 
 struct EnergyOrb {
@@ -316,7 +319,7 @@ impl ArenaWorld {
                 bot.kill_streak = saved.kill_streak;
                 bot.combat_grace = 0.0;
                 bot.alive_sec = saved.alive_sec;
-                bot.weapon = if saved.weapon <= WEAPON_SIPHON {
+                bot.weapon = if saved.weapon <= WEAPON_PLASMA_NOVA {
                     saved.weapon
                 } else {
                     WEAPON_PULSE
@@ -694,6 +697,7 @@ impl ArenaWorld {
         // 4. Execute bot brains & emit weapon attacks (all 14 weapons with Lv1..Lv5 scaling)
         let mut spawned_bullets: Vec<Bullet> = Vec::new();
         let mut emp_blasts: Vec<(String, f32, f32, f32, f32)> = Vec::new();
+        let mut shockwave_blasts: Vec<(String, f32, f32, f32, f32)> = Vec::new();
         let pillars = self.pillars;
         let mut rng = rand::thread_rng();
 
@@ -1315,6 +1319,86 @@ impl ArenaWorld {
                                 heavy: false,
                             });
                         }
+                        WEAPON_MORTAR => {
+                            bot.energy -= 4.2 * fire_cost_mult;
+                            bot.fire_cd = 0.95;
+                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            let aoe = [150.0, 170.0, 190.0, 210.0, 230.0][(lv - 1) as usize];
+                            let dmg = [34.0, 41.0, 48.0, 55.0, 62.0][(lv - 1) as usize];
+                            let mx = bot.x + bot.aim.cos() * muzzle_dist;
+                            let my = bot.y + bot.aim.sin() * muzzle_dist;
+                            let mut b = make_bullet(
+                                &bot.id,
+                                mx,
+                                my,
+                                bot.aim.cos() * 340.0,
+                                bot.aim.sin() * 340.0,
+                                1.15,
+                                11.5,
+                                dmg,
+                                0.025,
+                                WEAPON_MORTAR,
+                                true,
+                                "#f97316",
+                            );
+                            b.aoe_radius = aoe;
+                            spawned_bullets.push(b);
+                            events.push(ArenaEvent::Fire {
+                                x: mx,
+                                y: my,
+                                angle: bot.aim,
+                                color: "#f97316".to_string(),
+                                bot_id: bot.id.clone(),
+                                weapon: WEAPON_MORTAR,
+                                heavy: true,
+                            });
+                        }
+                        WEAPON_SHOCKWAVE => {
+                            bot.energy -= 3.6 * fire_cost_mult;
+                            bot.fire_cd = 0.85;
+                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            let sr = [150.0, 168.0, 186.0, 205.0, 225.0][(lv - 1) as usize];
+                            let dmg = [18.0, 22.0, 27.0, 31.0, 36.0][(lv - 1) as usize];
+                            shockwave_blasts.push((bot.id.clone(), bot.x, bot.y, sr, dmg));
+                        }
+                        WEAPON_PLASMA_NOVA => {
+                            bot.energy -= 4.0 * fire_cost_mult;
+                            bot.fire_cd = 0.85;
+                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            let pr = [120.0, 134.0, 148.0, 162.0, 175.0][(lv - 1) as usize];
+                            let dps = [18.0, 21.0, 25.0, 28.0, 32.0][(lv - 1) as usize];
+                            let direct = [10.0, 12.0, 14.0, 16.0, 18.0][(lv - 1) as usize];
+                            let mx = bot.x + bot.aim.cos() * muzzle_dist;
+                            let my = bot.y + bot.aim.sin() * muzzle_dist;
+                            let mut b = make_bullet(
+                                &bot.id,
+                                mx,
+                                my,
+                                bot.aim.cos() * 450.0,
+                                bot.aim.sin() * 450.0,
+                                0.90,
+                                10.0,
+                                direct,
+                                0.01,
+                                WEAPON_PLASMA_NOVA,
+                                false,
+                                "#fb7185",
+                            );
+                            b.vortex_radius = pr;
+                            b.vortex_duration = 2.6;
+                            b.vortex_dps = dps;
+                            b.vortex_kind = 1;
+                            spawned_bullets.push(b);
+                            events.push(ArenaEvent::Fire {
+                                x: mx,
+                                y: my,
+                                angle: bot.aim,
+                                color: "#fb7185".to_string(),
+                                bot_id: bot.id.clone(),
+                                weapon: WEAPON_PLASMA_NOVA,
+                                heavy: false,
+                            });
+                        }
                         _ => {
                             // Default Pulse Cannon: Lv1-2 single (>=350 twin), Lv3-4 twin, Lv5 triple!
                             let barrels = if lv >= 5 {
@@ -1409,15 +1493,15 @@ impl ArenaWorld {
                 }
             }
 
-            let base_speed = 290.0 / (1.0 + bot.energy.sqrt() * 0.032);
-            let dash_mult = if bot.dash_timer > 0.0 { 2.35 } else { 1.0 };
+            let base_speed = 335.0 / (1.0 + bot.energy.sqrt() * 0.032);
+            let dash_mult = if bot.dash_timer > 0.0 { 2.65 } else { 1.0 };
             let charge_mult = if bot.charge > 0.0 { 0.62 } else { 1.0 };
             let target_speed =
                 base_speed * dash_mult * charge_mult * decision.move_speed.clamp(0.0, 1.0);
             let target_vx = decision.move_angle.cos() * target_speed;
             let target_vy = decision.move_angle.sin() * target_speed;
 
-            let blend = if bot.dash_timer > 0.0 { 0.65 } else { 0.34 };
+            let blend = if bot.dash_timer > 0.0 { 0.72 } else { 0.34 };
             bot.vx += (target_vx - bot.vx) * blend;
             bot.vy += (target_vy - bot.vy) * blend;
             bot.x += bot.vx * DT;
@@ -1521,7 +1605,7 @@ impl ArenaWorld {
         let mut bullet_dead = vec![false; self.bullets.len()];
         let mut aoe_blasts: Vec<(String, f32, f32, f32, f32, f32, String)> = Vec::new();
         let mut cluster_bursts: Vec<(String, f32, f32, u8, f32, String)> = Vec::new();
-        let mut new_vortices: Vec<(String, f32, f32, f32, f32)> = Vec::new();
+        let mut new_vortices: Vec<(String, f32, f32, f32, f32, f32, u8)> = Vec::new();
 
         // Process EMP waves immediately: clear enemy bullets & knock back enemies
         let owner_meta: HashMap<String, (String, String, u32)> = self
@@ -1567,6 +1651,50 @@ impl ArenaWorld {
                         bot.x,
                         bot.y,
                         "#818cf8",
+                        &owner_meta,
+                        &mut events,
+                        &mut kill_credits,
+                        &mut assist_credits,
+                        &mut dropped_orbs,
+                    );
+                }
+            }
+        }
+        for (owner_id, sx, sy, sr, dmg) in shockwave_blasts {
+            events.push(ArenaEvent::EmpWave {
+                x: sx,
+                y: sy,
+                radius: sr,
+                color: "#22d3ee".to_string(),
+            });
+            for (bi, bul) in self.bullets.iter().enumerate() {
+                if !bullet_dead[bi]
+                    && bul.owner_id != owner_id
+                    && !bul.heavy
+                    && bul.weapon != WEAPON_RAILGUN
+                    && dist_sq(sx, sy, bul.x, bul.y) <= sr * sr
+                {
+                    bullet_dead[bi] = true;
+                    events.push(ArenaEvent::Clash { x: bul.x, y: bul.y });
+                }
+            }
+            for bot in &mut self.bots {
+                if !bot.alive || bot.id == owner_id || bot.shield > 0.0 {
+                    continue;
+                }
+                let hit_r = sr + energy_to_radius(bot.energy);
+                let d2 = dist_sq(sx, sy, bot.x, bot.y);
+                if d2 <= hit_r * hit_r && !segment_blocked_by_pillars(sx, sy, bot.x, bot.y, &self.pillars) {
+                    let dist = d2.sqrt().max(1.0);
+                    bot.vx += ((bot.x - sx) / dist) * 440.0;
+                    bot.vy += ((bot.y - sy) / dist) * 440.0;
+                    apply_bot_damage(
+                        bot,
+                        &owner_id,
+                        dmg + bot.energy * 0.012,
+                        bot.x,
+                        bot.y,
+                        "#22d3ee",
                         &owner_meta,
                         &mut events,
                         &mut kill_credits,
@@ -1661,14 +1789,16 @@ impl ArenaWorld {
                 bullet_dead[bi] = true;
                 let cx = bullet.x.clamp(24.0, ARENA_SIZE - 24.0);
                 let cy = bullet.y.clamp(24.0, ARENA_SIZE - 24.0);
-                if bullet.weapon == WEAPON_NOVA {
+                if bullet.weapon == WEAPON_NOVA || bullet.weapon == WEAPON_MORTAR {
+                    let armed = bullet.weapon != WEAPON_MORTAR || (bullet.max_ttl - bullet.ttl) >= 0.35;
+                    let mult = if armed { 1.0 } else { 0.5 };
                     aoe_blasts.push((
                         bullet.owner_id.clone(),
                         cx,
                         cy,
-                        bullet.aoe_radius,
-                        bullet.damage,
-                        bullet.pct_damage,
+                        bullet.aoe_radius * mult,
+                        bullet.damage * mult,
+                        bullet.pct_damage * mult,
                         bullet.color.clone(),
                     ));
                 } else if bullet.weapon == WEAPON_CLUSTER && bullet.cluster_count > 0 {
@@ -1680,13 +1810,15 @@ impl ArenaWorld {
                         bullet.damage * 0.52,
                         bullet.color.clone(),
                     ));
-                } else if bullet.weapon == WEAPON_VORTEX && bullet.vortex_radius > 0.0 {
+                } else if (bullet.weapon == WEAPON_VORTEX || bullet.weapon == WEAPON_PLASMA_NOVA) && bullet.vortex_radius > 0.0 {
                     new_vortices.push((
                         bullet.owner_id.clone(),
                         cx,
                         cy,
                         bullet.vortex_radius,
                         bullet.vortex_duration,
+                        bullet.vortex_dps,
+                        bullet.vortex_kind,
                     ));
                 }
                 continue;
@@ -1741,14 +1873,16 @@ impl ArenaWorld {
                         });
                     } else if bullet.weapon != WEAPON_BOOMERANG {
                         bullet_dead[bi] = true;
-                        if bullet.weapon == WEAPON_NOVA {
+                        if bullet.weapon == WEAPON_NOVA || bullet.weapon == WEAPON_MORTAR {
+                            let armed = bullet.weapon != WEAPON_MORTAR || (bullet.max_ttl - bullet.ttl) >= 0.35;
+                            let mult = if armed { 1.0 } else { 0.5 };
                             aoe_blasts.push((
                                 bullet.owner_id.clone(),
                                 bullet.x,
                                 bullet.y,
-                                bullet.aoe_radius,
-                                bullet.damage,
-                                bullet.pct_damage,
+                                bullet.aoe_radius * mult,
+                                bullet.damage * mult,
+                                bullet.pct_damage * mult,
                                 bullet.color.clone(),
                             ));
                         } else if bullet.weapon == WEAPON_CLUSTER && bullet.cluster_count > 0 {
@@ -1760,13 +1894,15 @@ impl ArenaWorld {
                                 bullet.damage * 0.52,
                                 bullet.color.clone(),
                             ));
-                        } else if bullet.weapon == WEAPON_VORTEX && bullet.vortex_radius > 0.0 {
+                        } else if (bullet.weapon == WEAPON_VORTEX || bullet.weapon == WEAPON_PLASMA_NOVA) && bullet.vortex_radius > 0.0 {
                             new_vortices.push((
                                 bullet.owner_id.clone(),
                                 bullet.x,
                                 bullet.y,
                                 bullet.vortex_radius,
                                 bullet.vortex_duration,
+                                bullet.vortex_dps,
+                                bullet.vortex_kind,
                             ));
                         }
                     }
@@ -1935,20 +2071,22 @@ impl ArenaWorld {
                     continue;
                 }
 
-                if bullet.weapon == WEAPON_NOVA || bullet.weapon == WEAPON_MINE {
+                if bullet.weapon == WEAPON_NOVA || bullet.weapon == WEAPON_MINE || bullet.weapon == WEAPON_MORTAR {
                     bullet_dead[bi] = true;
+                    let armed = bullet.weapon != WEAPON_MORTAR || (bullet.max_ttl - bullet.ttl) >= 0.35;
+                    let mult = if armed { 1.0 } else { 0.5 };
                     aoe_blasts.push((
                         bullet.owner_id.clone(),
                         bullet.x,
                         bullet.y,
-                        bullet.aoe_radius,
-                        bullet.damage,
-                        bullet.pct_damage,
+                        bullet.aoe_radius * mult,
+                        bullet.damage * mult,
+                        bullet.pct_damage * mult,
                         bullet.color.clone(),
                     ));
                     break;
                 }
-                if bullet.weapon == WEAPON_VORTEX && bullet.vortex_radius > 0.0 {
+                if (bullet.weapon == WEAPON_VORTEX || bullet.weapon == WEAPON_PLASMA_NOVA) && bullet.vortex_radius > 0.0 {
                     bullet_dead[bi] = true;
                     new_vortices.push((
                         bullet.owner_id.clone(),
@@ -1956,6 +2094,8 @@ impl ArenaWorld {
                         bullet.y,
                         bullet.vortex_radius,
                         bullet.vortex_duration,
+                        bullet.vortex_dps,
+                        bullet.vortex_kind,
                     ));
                     break;
                 }
@@ -2137,7 +2277,7 @@ impl ArenaWorld {
         }
 
         // Spawn Vortex gravity fields & advance existing vortices
-        for (owner_id, vx, vy, r, dur) in new_vortices {
+        for (owner_id, vx, vy, r, dur, dps, kind) in new_vortices {
             let id = self.alloc_id();
             self.vortices.push(VortexField {
                 id,
@@ -2147,7 +2287,8 @@ impl ArenaWorld {
                 r,
                 ttl: dur,
                 tick_acc: 0.0,
-                dps: 24.0,
+                dps,
+                kind,
             });
         }
         let mut vortex_dead = vec![false; self.vortices.len()];
@@ -2170,18 +2311,21 @@ impl ArenaWorld {
                 let dy = v.y - bot.y;
                 let d2 = dx * dx + dy * dy;
                 if d2 > 4.0 && d2 <= v.r * v.r {
-                    let dist = d2.sqrt();
-                    let pull = (1.0 - dist / v.r) * 280.0;
-                    bot.vx += (dx / dist) * pull * DT * 6.0;
-                    bot.vy += (dy / dist) * pull * DT * 6.0;
+                    if v.kind == 0 {
+                        let dist = d2.sqrt();
+                        let pull = (1.0 - dist / v.r) * 280.0;
+                        bot.vx += (dx / dist) * pull * DT * 6.0;
+                        bot.vy += (dy / dist) * pull * DT * 6.0;
+                    }
                     if deal_tick && bot.shield <= 0.0 {
+                        let col = if v.kind == 1 { "#fb7185" } else { "#a855f7" };
                         apply_bot_damage(
                             bot,
                             &v.owner_id,
                             v.dps * 0.25,
                             bot.x,
                             bot.y,
-                            "#a855f7",
+                            col,
                             &owner_meta,
                             &mut events,
                             &mut kill_credits,
@@ -2191,14 +2335,16 @@ impl ArenaWorld {
                     }
                 }
             }
-            for orb in &mut self.orbs {
-                let dx = v.x - orb.x;
-                let dy = v.y - orb.y;
-                let d2 = dx * dx + dy * dy;
-                if d2 > 4.0 && d2 <= v.r * v.r {
-                    let dist = d2.sqrt();
-                    orb.vx += (dx / dist) * 240.0 * DT * 4.0;
-                    orb.vy += (dy / dist) * 240.0 * DT * 4.0;
+            if v.kind == 0 {
+                for orb in &mut self.orbs {
+                    let dx = v.x - orb.x;
+                    let dy = v.y - orb.y;
+                    let d2 = dx * dx + dy * dy;
+                    if d2 > 4.0 && d2 <= v.r * v.r {
+                        let dist = d2.sqrt();
+                        orb.vx += (dx / dist) * 240.0 * DT * 4.0;
+                        orb.vy += (dy / dist) * 240.0 * DT * 4.0;
+                    }
                 }
             }
         }
@@ -2499,6 +2645,7 @@ impl ArenaWorld {
                 y: v.y,
                 r: v.r,
                 ttl: v.ttl,
+                kind: v.kind,
             })
             .collect();
 
@@ -2585,7 +2732,7 @@ impl ArenaWorld {
             self.weapon_spawn_timer = rng.gen_range(6.0..13.0);
             if self.weapon_pickups.len() < MAX_GROUND_WEAPONS {
                 let (x, y) = self.pick_open_point(80.0);
-                let weapon = rng.gen_range(WEAPON_SHOTGUN..=WEAPON_SIPHON);
+                let weapon = rng.gen_range(WEAPON_SHOTGUN..=WEAPON_PLASMA_NOVA);
                 let id = self.alloc_id();
                 self.weapon_pickups.push(WeaponPickup {
                     id,
@@ -2624,9 +2771,9 @@ impl ArenaWorld {
                     break;
                 }
                 let weapon = if rng.gen_bool(0.75) {
-                    rng.gen_range(WEAPON_BOOMERANG..=WEAPON_SIPHON)
+                    rng.gen_range(WEAPON_BOOMERANG..=WEAPON_PLASMA_NOVA)
                 } else {
-                    rng.gen_range(WEAPON_SHOTGUN..=WEAPON_SIPHON)
+                    rng.gen_range(WEAPON_SHOTGUN..=WEAPON_PLASMA_NOVA)
                 };
                 let ang = rng.gen_range(0.0..std::f32::consts::TAU) + (i as f32) * std::f32::consts::PI;
                 let dist = rng.gen_range(42.0..78.0);
@@ -3017,6 +3164,8 @@ fn make_bullet(
         chain_range: 0.0,
         vortex_radius: 0.0,
         vortex_duration: 0.0,
+        vortex_dps: 24.0,
+        vortex_kind: 0,
         siphon_ratio: 0.0,
         returning: false,
         hit_ids: Vec::new(),
@@ -3174,6 +3323,9 @@ fn weapon_default_ammo(weapon: u8) -> u8 {
         WEAPON_MINE => 6,
         WEAPON_VORTEX => 4,
         WEAPON_SIPHON => 8,
+        WEAPON_MORTAR => 4,
+        WEAPON_SHOCKWAVE => 4,
+        WEAPON_PLASMA_NOVA => 4,
         _ => 0,
     }
 }
@@ -3243,6 +3395,25 @@ fn record_bot_error(logs: &mut VecDeque<BotErrorLog>, tick: u32, message: String
     });
 }
 
+
+fn segment_blocked_by_pillars(ax: f32, ay: f32, bx: f32, by: f32, pillars: &[CircleZone; 6]) -> bool {
+    let dx = bx - ax;
+    let dy = by - ay;
+    let len_sq = dx * dx + dy * dy;
+    if len_sq < 1e-4 {
+        return false;
+    }
+    for p in pillars {
+        let t = (((p.x - ax) * dx + (p.y - ay) * dy) / len_sq).clamp(0.0, 1.0);
+        let cx = ax + dx * t;
+        let cy = ay + dy * t;
+        if dist_sq(cx, cy, p.x, p.y) < p.r * p.r {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3290,6 +3461,19 @@ mod tests {
         assert_eq!(next_world.bots[0].assists, 5);
         assert_eq!(next_world.bots[0].weapon, WEAPON_SIPHON);
         assert_eq!(next_world.bots[0].weapon_ammo, 4);
+    }
+
+
+    #[test]
+    fn new_aoe_weapons_and_mobility_constants_work() {
+        assert_eq!(weapon_default_ammo(WEAPON_MORTAR), 4);
+        assert_eq!(weapon_default_ammo(WEAPON_SHOCKWAVE), 4);
+        assert_eq!(weapon_default_ammo(WEAPON_PLASMA_NOVA), 4);
+        assert!((DASH_DURATION - 0.26).abs() < 1e-4);
+        let pillars = arena_pillars();
+        let p = pillars[0];
+        assert!(segment_blocked_by_pillars(p.x - 150.0, p.y, p.x + 150.0, p.y, &pillars));
+        assert!(!segment_blocked_by_pillars(100.0, 100.0, 300.0, 100.0, &pillars));
     }
 
     #[test]
