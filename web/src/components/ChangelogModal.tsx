@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, Copy, Sparkles, X } from 'lucide-react';
 import { copyTextToClipboard } from './BotDrawer';
 
-export const LATEST_CHANGELOG_VERSION = 'v1.6';
+export const LATEST_CHANGELOG_VERSION = 'v1.7';
 
 interface ChangelogEntry {
   version: string;
@@ -13,9 +13,19 @@ interface ChangelogEntry {
 
 const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v1.7',
+    title: '活地图大改版 · 动态高能区 · 移动立柱 · 永久武器与每日赛季',
+    tag: '最新',
+    items: [
+      '高价值中心区每 75~110 秒随机迁移位置（提前 8 秒虚线金圈预警），彻底打破中场定点蹲坑固化',
+      '6 根金属立柱改为自动漂移巡航（碰边/互撞平滑反弹），掩体与弹道实时变化',
+      '武器拾取后改为永久生效（阵亡重生恢复默认炮，阵亡时掉落所持特殊武器），完成全 17 款武器永久化平衡与黑洞/火海/星雷场上数量上限',
+      '新增战机非队友碰撞伤害与 Juicy 冲击波反弹、弹跳台球打人连弹、以及每日北京时间 24:00 结算重置与近 7 天历史霸主榜',
+    ],
+  },
+  {
     version: 'v1.6',
     title: '机动强化 · 3 款新范围超武 · 丝滑渲染与超低带宽',
-    tag: '最新',
     items: [
       '基础移速小幅提升（+15.5%），闪避（Dash）持续时间与爆发距离强化约 +47%，走位躲弹更灵动',
       '新增 3 款范围伤害武器（共 17 款）：15 星陨迫击炮（慢速高爆大范围、有 0.35s 最小引爆距离）、16 震荡脉冲（近身 360° 强击退 + 清轻弹、不穿掩体）、17 裂变火海（无吸力持续灼烧封锁区）',

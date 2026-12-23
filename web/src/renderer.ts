@@ -140,6 +140,7 @@ export class ArenaRenderer {
   private ctx: CanvasRenderingContext2D;
   private audio: ArenaAudio;
   private snapshot: WorldSnapshot | null = null;
+  private renderPillars: { x: number; y: number; r: number }[] = [];
   private lastSnapshotTime = performance.now();
   private botFx = new Map<string, BotFxState>();
   private particles: Particle[] = [];
@@ -917,6 +918,16 @@ export class ArenaRenderer {
 
     const snap = this.snapshot;
     if (snap) {
+      if (this.renderPillars.length !== snap.pillars.length) {
+        this.renderPillars = snap.pillars.map((p) => ({ x: p.x, y: p.y, r: p.r }));
+      } else {
+        const plAlpha = 1 - Math.exp(-dt * 12);
+        for (let i = 0; i < snap.pillars.length; i++) {
+          this.renderPillars[i].x += (snap.pillars[i].x - this.renderPillars[i].x) * plAlpha;
+          this.renderPillars[i].y += (snap.pillars[i].y - this.renderPillars[i].y) * plAlpha;
+          this.renderPillars[i].r = snap.pillars[i].r;
+        }
+      }
       const extrap = Math.min(0.155, (now - this.lastSnapshotTime) / 1000);
       const posAlpha = 1 - Math.exp(-dt * 14);
       const rAlpha = 1 - Math.exp(-dt * 14);
@@ -1130,7 +1141,7 @@ export class ArenaRenderer {
 
     this.drawArenaFloor(ctx, snap.arena_size);
     this.drawTacticalGrid(ctx, snap.arena_size, width, height);
-    this.drawCenterReactor(ctx, snap.arena_size, snap.center_radius, now);
+    this.drawCenterReactor(ctx, snap, now);
     this.drawStealthNebulae(ctx, snap, now);
     this.drawArenaBorder(ctx, snap.arena_size, now);
     this.drawOrbs(ctx, snap, now);
@@ -1283,12 +1294,30 @@ export class ArenaRenderer {
 
   private drawCenterReactor(
     ctx: CanvasRenderingContext2D,
-    arenaSize: number,
-    radius: number,
+    snap: WorldSnapshot,
     now: number,
   ): void {
-    const cx = arenaSize * 0.5;
-    const cy = arenaSize * 0.5;
+    const radius = snap.center_radius;
+    const cx = snap.center_x ?? snap.arena_size * 0.5;
+    const cy = snap.center_y ?? snap.arena_size * 0.5;
+    if (snap.next_center_x && snap.next_center_y) {
+      const ncx = snap.next_center_x;
+      const ncy = snap.next_center_y;
+      const blink = 0.45 + 0.45 * Math.sin(now * 0.01);
+      ctx.save();
+      ctx.setLineDash([16, 12]);
+      ctx.strokeStyle = `rgba(250, 204, 21, ${0.35 + blink * 0.45})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(ncx, ncy, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.9)';
+      ctx.font = 'bold 20px "Inter", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`下一高能区 · ${(snap.center_shift_sec ?? 0).toFixed(1)}s`, ncx, ncy);
+      ctx.restore();
+    }
     const pulse = 0.5 + 0.5 * Math.sin(now * 0.0026);
 
     // Rich radial reactor glow

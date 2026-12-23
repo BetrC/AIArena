@@ -29,15 +29,24 @@ export function Minimap({ snapshot, camera, pulses, myBotIds, onJump }: Props) {
     ctx.fillRect(0, 0, MAP_PX, MAP_PX);
 
     // Center high-energy zone
-    const cx = snapshot.arena_size * 0.5 * scale;
-    const cy = snapshot.arena_size * 0.5 * scale;
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.35)';
-    ctx.fillStyle = 'rgba(250, 204, 21, 0.08)';
+    const cx = (snapshot.center_x ?? snapshot.arena_size * 0.5) * scale;
+    const cy = (snapshot.center_y ?? snapshot.arena_size * 0.5) * scale;
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.10)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(cx, cy, snapshot.center_radius * scale, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    if (snapshot.next_center_x && snapshot.next_center_y) {
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.7)';
+      ctx.beginPath();
+      ctx.arc(snapshot.next_center_x * scale, snapshot.next_center_y * scale, snapshot.center_radius * scale, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Stealth nebulae
     for (const neb of snapshot.nebulae) {

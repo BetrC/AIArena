@@ -157,6 +157,11 @@ export interface WorldSnapshot {
   build_id?: string;
   arena_size: number;
   center_radius: number;
+  center_x?: number;
+  center_y?: number;
+  next_center_x?: number | null;
+  next_center_y?: number | null;
+  center_shift_sec?: number;
   player_count: number;
   viewer_count?: number;
   pillars: CircleZone[];

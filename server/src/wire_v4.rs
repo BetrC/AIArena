@@ -419,6 +419,16 @@ impl ClientWireV4 {
         buf.extend_from_slice(&snap.t.to_le_bytes());
         buf.extend_from_slice(&(snap.player_count as u16).to_le_bytes());
         buf.extend_from_slice(&viewer_count.to_le_bytes());
+        buf.extend_from_slice(&q_u16(snap.center_x).to_le_bytes());
+        buf.extend_from_slice(&q_u16(snap.center_y).to_le_bytes());
+        buf.extend_from_slice(&q_u16(snap.next_center_x.unwrap_or(0.0)).to_le_bytes());
+        buf.extend_from_slice(&q_u16(snap.next_center_y.unwrap_or(0.0)).to_le_bytes());
+        buf.extend_from_slice(&((snap.center_shift_sec.max(0.0) * 10.0).round().min(65535.0) as u16).to_le_bytes());
+        buf.push(snap.pillars.len().min(255) as u8);
+        for pl in snap.pillars.iter().take(255) {
+            buf.extend_from_slice(&q_u16(pl.x).to_le_bytes());
+            buf.extend_from_slice(&q_u16(pl.y).to_le_bytes());
+        }
 
         if is_keyframe {
             let bid = snap.build_id.as_bytes();

@@ -100,6 +100,18 @@ export class WireV4Decoder {
     o += 2;
     const viewerCount = dv.getUint16(o, true);
     o += 2;
+    const centerX = dv.getUint16(o, true);
+    const centerY = dv.getUint16(o + 2, true);
+    const nextCxRaw = dv.getUint16(o + 4, true);
+    const nextCyRaw = dv.getUint16(o + 6, true);
+    const centerShiftSec = dv.getUint16(o + 8, true) * 0.1;
+    o += 10;
+    const dynPlLen = dv.getUint8(o++);
+    const dynPillars: { x: number; y: number }[] = [];
+    for (let i = 0; i < dynPlLen; i++) {
+      dynPillars.push({ x: dv.getUint16(o, true), y: dv.getUint16(o + 2, true) });
+      o += 4;
+    }
 
     const elapsedSec =
       this.lastTick > 0 && tick >= this.lastTick
@@ -160,6 +172,14 @@ export class WireV4Decoder {
           bot.orbit_angle = (bot.orbit_angle + elapsedSec * 2.6) % (Math.PI * 2);
         }
       }
+    }
+
+    if (dynPillars.length > 0 && this.pillars.length === dynPillars.length) {
+      this.pillars = this.pillars.map((p, i) => ({
+        x: dynPillars[i].x,
+        y: dynPillars[i].y,
+        r: p.r,
+      }));
     }
 
     // 1. Bot metadata
@@ -819,6 +839,11 @@ export class WireV4Decoder {
       build_id: this.buildId || undefined,
       arena_size: this.arenaSize,
       center_radius: this.centerRadius,
+      center_x: centerX,
+      center_y: centerY,
+      next_center_x: nextCxRaw > 0 ? nextCxRaw : null,
+      next_center_y: nextCyRaw > 0 ? nextCyRaw : null,
+      center_shift_sec: centerShiftSec,
       player_count: playerCount,
       viewer_count: viewerCount,
       pillars: this.pillars,

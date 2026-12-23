@@ -378,8 +378,7 @@ pub async fn admin_restore_archive_handler(
             .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?
     };
 
-    let mut restored_count = 0usize;
-    {
+    let restored_count = {
         let mut world = state.world.lock().unwrap();
         world.clear_player_bots();
         for (rec, wasm_bytes) in loaded_bots {
@@ -395,8 +394,8 @@ pub async fn admin_restore_archive_handler(
                 );
             }
         }
-        restored_count = world.restore_live_state(&restored_live);
-    }
+        world.restore_live_state(&restored_live)
+    };
 
     info!("管理员从归档 {date}.zip 恢复战场成功，恢复 {restored_count} 台战机");
     Ok(Json(serde_json::json!({

@@ -18,7 +18,7 @@ use crate::protocol::{
 use crate::sandbox::WasmBotInstance;
 use crate::storage::unix_now;
 
-pub const ARENA_BUILD_ID: &str = "v5.1-juicy-weapons";
+pub const ARENA_BUILD_ID: &str = "v5.2-dynamic-arena";
 
 const MIN_ACTIVE_BOTS: usize = 8;
 const NORMAL_ORB_TARGET: usize = 360;
@@ -49,9 +49,9 @@ const ORBIT_RECHARGE_SEC: f32 = 8.0;
 const ORBIT_ROT_SPEED: f32 = 2.6;
 const ORBIT_SHIELD_RADIUS: f32 = 9.5;
 
-const WEAPON_HOLD_SEC: f32 = 36.0;
+const WEAPON_HOLD_SEC: f32 = 999.0;
 const WEAPON_PICKUP_TTL: f32 = 38.0;
-const MAX_GROUND_WEAPONS: usize = 26;
+const MAX_GROUND_WEAPONS: usize = 16;
 const ASSIST_ENERGY_REWARD: f32 = 20.0;
 
 const DASH_COST: f32 = 10.0;
@@ -261,7 +261,12 @@ pub struct ArenaWorld {
     tick: u32,
     next_entity_id: u64,
     pillars: [CircleZone; 6],
+    pillar_vels: [(f32, f32); 6],
     nebulae: [CircleZone; 4],
+    center_x: f32,
+    center_y: f32,
+    next_center: Option<(f32, f32)>,
+    center_shift_timer: f32,
     airdrop: AirdropPhase,
     normal_orb_timer: f32,
     center_orb_timer: f32,
@@ -279,7 +284,12 @@ impl ArenaWorld {
             tick: 0,
             next_entity_id: 1,
             pillars: arena_pillars(),
+            pillar_vels: initial_pillar_vels(),
             nebulae: arena_nebulae(),
+            center_x: ARENA_SIZE * 0.5,
+            center_y: ARENA_SIZE * 0.5,
+            next_center: None,
+            center_shift_timer: 85.0,
             airdrop: AirdropPhase::Cooldown(AIRDROP_FIRST_DELAY),
             normal_orb_timer: NORMAL_ORB_REGEN_SEC,
             center_orb_timer: CENTER_ORB_REGEN_SEC,
@@ -294,7 +304,7 @@ impl ArenaWorld {
         world.rebalance_house_bots();
         {
             let mut rng = rand::thread_rng();
-            for _ in 0..14 {
+            for _ in 0..10 {
                 let (x, y) = world.pick_open_point(80.0);
                 let weapon = rng.gen_range(WEAPON_SHOTGUN..=WEAPON_PLASMA_NOVA);
                 let id = world.alloc_id();
@@ -360,8 +370,8 @@ impl ArenaWorld {
                 } else {
                     WEAPON_PULSE
                 };
-                bot.weapon_ammo = saved.weapon_ammo;
-                bot.weapon_ttl = saved.weapon_ttl.max(0.0);
+                bot.weapon_ammo = if bot.weapon == WEAPON_PULSE { 0 } else { 99 };
+                bot.weapon_ttl = if bot.weapon == WEAPON_PULSE { 0.0 } else { WEAPON_HOLD_SEC };
                 bot.shield = 1.5;
                 restored += 1;
             }
@@ -490,6 +500,12 @@ impl ArenaWorld {
         self.vortices.clear();
         self.weapon_pickups.clear();
         self.orbs.clear();
+        self.pillars = arena_pillars();
+        self.pillar_vels = initial_pillar_vels();
+        self.center_x = ARENA_SIZE * 0.5;
+        self.center_y = ARENA_SIZE * 0.5;
+        self.next_center = None;
+        self.center_shift_timer = 85.0;
         self.airdrop = AirdropPhase::Cooldown(AIRDROP_FIRST_DELAY);
         self.normal_orb_timer = NORMAL_ORB_REGEN_SEC;
         self.center_orb_timer = CENTER_ORB_REGEN_SEC;
@@ -528,7 +544,7 @@ impl ArenaWorld {
         }
         self.seed_initial_orbs();
         let mut rng = rand::thread_rng();
-        for _ in 0..14 {
+        for _ in 0..10 {
             let (x, y) = self.pick_open_point(80.0);
             let weapon = rng.gen_range(WEAPON_SHOTGUN..=WEAPON_PLASMA_NOVA);
             let id = self.alloc_id();
@@ -716,6 +732,8 @@ impl ArenaWorld {
 
     pub fn step(&mut self) -> WorldSnapshot {
         self.tick = self.tick.wrapping_add(1);
+        self.advance_moving_pillars();
+        self.advance_dynamic_center();
         let mut events = Vec::new();
 
         self.advance_airdrop(&mut events);
@@ -984,12 +1002,8 @@ impl ArenaWorld {
             bot.shield = (bot.shield - DT).max(0.0);
             bot.reveal_timer = (bot.reveal_timer - DT).max(0.0);
             if bot.weapon != WEAPON_PULSE {
-                bot.weapon_ttl -= DT;
-                if bot.weapon_ttl <= 0.0 || bot.weapon_ammo == 0 {
-                    bot.weapon = WEAPON_PULSE;
-                    bot.weapon_ammo = 0;
-                    bot.weapon_ttl = 0.0;
-                }
+                bot.weapon_ammo = 99;
+                bot.weapon_ttl = WEAPON_HOLD_SEC;
             }
             bot.orbit_angle = (bot.orbit_angle + ORBIT_ROT_SPEED * DT) % std::f32::consts::TAU;
             for cd in &mut bot.orbit_cd {
@@ -1073,7 +1087,7 @@ impl ArenaWorld {
                         WEAPON_SHOTGUN => {
                             bot.energy -= 2.0 * fire_cost_mult;
                             bot.fire_cd = 0.48 - (lv as f32 - 1.0) * 0.02;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            // permanent weapon (no ammo drain)
                             let pellets = [5i32, 6, 7, 9, 11][(lv - 1) as usize];
                             let dmg = [11.0, 13.0, 15.0, 17.0, 19.0][(lv - 1) as usize];
                             let ttl = [0.50, 0.54, 0.58, 0.63, 0.69][(lv - 1) as usize];
@@ -1111,9 +1125,9 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_RAILGUN => {
-                            bot.energy -= 3.0 * fire_cost_mult;
-                            bot.fire_cd = 0.62 - (lv as f32 - 1.0) * 0.03;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            bot.energy -= 4.5 * fire_cost_mult;
+                            bot.fire_cd = 0.85 - (lv as f32 - 1.0) * 0.03;
+                            // permanent weapon (no ammo drain)
                             let dmg = [34.0, 40.0, 46.0, 54.0, 64.0][(lv - 1) as usize];
                             let pct = [0.06, 0.07, 0.08, 0.095, 0.11][(lv - 1) as usize];
                             let bounces = [1u8, 1, 2, 2, 3][(lv - 1) as usize];
@@ -1148,7 +1162,7 @@ impl ArenaWorld {
                         WEAPON_HOMING => {
                             bot.energy -= 2.2 * fire_cost_mult;
                             bot.fire_cd = 0.42;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            // permanent weapon (no ammo drain)
                             let count = [2i32, 2, 3, 4, 5][(lv - 1) as usize];
                             let turn = [3.6, 4.2, 4.8, 5.5, 6.2][(lv - 1) as usize];
                             let dmg = [14.0, 16.0, 18.0, 20.0, 22.0][(lv - 1) as usize];
@@ -1185,7 +1199,7 @@ impl ArenaWorld {
                         WEAPON_NOVA => {
                             bot.energy -= 3.0 * fire_cost_mult;
                             bot.fire_cd = 0.60;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            // permanent weapon (no ammo drain)
                             let aoe = [115.0, 135.0, 160.0, 190.0, 225.0][(lv - 1) as usize];
                             let dmg = [28.0, 33.0, 39.0, 46.0, 54.0][(lv - 1) as usize];
                             let mx = bot.x + bot.aim.cos() * muzzle_dist;
@@ -1219,7 +1233,7 @@ impl ArenaWorld {
                         WEAPON_BOOMERANG => {
                             bot.energy -= 2.0 * fire_cost_mult;
                             bot.fire_cd = 0.50;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            // permanent weapon (no ammo drain)
                             let count = [1i32, 1, 2, 2, 3][(lv - 1) as usize];
                             let rad = [14.0, 17.0, 20.0, 24.0, 28.0][(lv - 1) as usize];
                             let dmg = [20.0, 24.0, 28.0, 33.0, 38.0][(lv - 1) as usize];
@@ -1261,7 +1275,7 @@ impl ArenaWorld {
                         WEAPON_CLUSTER => {
                             bot.energy -= 2.8 * fire_cost_mult;
                             bot.fire_cd = 0.58;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            // permanent weapon (no ammo drain)
                             let shards = [6u8, 8, 10, 13, 16][(lv - 1) as usize];
                             let dmg = [22.0, 26.0, 30.0, 35.0, 40.0][(lv - 1) as usize];
                             let mx = bot.x + bot.aim.cos() * muzzle_dist;
@@ -1295,7 +1309,7 @@ impl ArenaWorld {
                         WEAPON_ARC => {
                             bot.energy -= 2.2 * fire_cost_mult;
                             bot.fire_cd = 0.44;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            // permanent weapon (no ammo drain)
                             let jumps = [2u8, 3, 4, 5, 6][(lv - 1) as usize];
                             let range = [260.0, 300.0, 350.0, 410.0, 480.0][(lv - 1) as usize];
                             let dmg = [20.0, 24.0, 28.0, 33.0, 39.0][(lv - 1) as usize];
@@ -1331,7 +1345,7 @@ impl ArenaWorld {
                         WEAPON_PIERCER => {
                             bot.energy -= 2.8 * fire_cost_mult;
                             bot.fire_cd = 0.55;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            // permanent weapon (no ammo drain)
                             let pierce = [2u8, 3, 4, 6, 99][(lv - 1) as usize];
                             let pct = [0.04, 0.05, 0.06, 0.075, 0.09][(lv - 1) as usize];
                             let dmg = [26.0, 31.0, 36.0, 42.0, 50.0][(lv - 1) as usize];
@@ -1365,17 +1379,17 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_EMP => {
-                            bot.energy -= 3.5 * fire_cost_mult;
-                            bot.fire_cd = 0.72;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
-                            let emp_r = [180.0, 220.0, 265.0, 315.0, 370.0][(lv - 1) as usize];
+                            bot.energy -= 5.5 * fire_cost_mult;
+                            bot.fire_cd = 1.25;
+                            // permanent weapon (no ammo drain)
+                            let emp_r = [160.0, 190.0, 225.0, 260.0, 300.0][(lv - 1) as usize];
                             let dmg = [24.0, 29.0, 35.0, 42.0, 50.0][(lv - 1) as usize];
                             emp_blasts.push((bot.id.clone(), bot.x, bot.y, emp_r, dmg));
                         }
                         WEAPON_RICOCHET => {
                             bot.energy -= 1.8 * fire_cost_mult;
                             bot.fire_cd = 0.42;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            // permanent weapon (no ammo drain)
                             let count = [1i32, 1, 2, 2, 3][(lv - 1) as usize];
                             let bounces = [3u8, 4, 5, 6, 8][(lv - 1) as usize];
                             let dmg = [18.0, 21.0, 24.0, 28.0, 32.0][(lv - 1) as usize];
@@ -1416,7 +1430,7 @@ impl ArenaWorld {
                         WEAPON_MINIGUN => {
                             bot.energy -= 0.7 * fire_cost_mult;
                             bot.fire_cd = [0.095, 0.085, 0.075, 0.065, 0.055][(lv - 1) as usize];
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            // permanent weapon (no ammo drain)
                             let barrels = [1i32, 1, 2, 2, 3][(lv - 1) as usize];
                             let dmg = [10.0, 11.5, 11.5, 13.0, 13.5][(lv - 1) as usize];
                             let perp_x = -bot.aim.sin();
@@ -1455,9 +1469,9 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_MINE => {
-                            bot.energy -= 2.2 * fire_cost_mult;
-                            bot.fire_cd = 0.52;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            bot.energy -= 3.2 * fire_cost_mult;
+                            bot.fire_cd = 0.75;
+                            // permanent weapon (no ammo drain)
                             let count = [1i32, 1, 2, 2, 3][(lv - 1) as usize];
                             let aoe = [85.0, 100.0, 118.0, 138.0, 160.0][(lv - 1) as usize];
                             let dmg = [32.0, 38.0, 44.0, 52.0, 62.0][(lv - 1) as usize];
@@ -1497,9 +1511,9 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_VORTEX => {
-                            bot.energy -= 3.8 * fire_cost_mult;
-                            bot.fire_cd = 0.80;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            bot.energy -= 6.5 * fire_cost_mult;
+                            bot.fire_cd = 1.65;
+                            // permanent weapon (no ammo drain)
                             let vr = [220.0, 260.0, 305.0, 355.0, 410.0][(lv - 1) as usize];
                             let vdur = [2.4, 2.8, 3.2, 3.7, 4.2][(lv - 1) as usize];
                             let mx = bot.x + bot.aim.cos() * muzzle_dist;
@@ -1534,7 +1548,7 @@ impl ArenaWorld {
                         WEAPON_SIPHON => {
                             bot.energy -= 2.0 * fire_cost_mult;
                             bot.fire_cd = 0.40;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            // permanent weapon (no ammo drain)
                             let count = [1i32, 1, 2, 2, 3][(lv - 1) as usize];
                             let ratio = [0.60, 0.70, 0.80, 0.90, 1.00][(lv - 1) as usize];
                             let dmg = [20.0, 24.0, 22.0, 25.0, 26.0][(lv - 1) as usize];
@@ -1573,9 +1587,9 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_MORTAR => {
-                            bot.energy -= 4.2 * fire_cost_mult;
-                            bot.fire_cd = 0.95;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            bot.energy -= 5.8 * fire_cost_mult;
+                            bot.fire_cd = 1.35;
+                            // permanent weapon (no ammo drain)
                             let aoe = [150.0, 170.0, 190.0, 210.0, 230.0][(lv - 1) as usize];
                             let dmg = [34.0, 41.0, 48.0, 55.0, 62.0][(lv - 1) as usize];
                             let mx = bot.x + bot.aim.cos() * muzzle_dist;
@@ -1607,17 +1621,17 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_SHOCKWAVE => {
-                            bot.energy -= 3.6 * fire_cost_mult;
-                            bot.fire_cd = 0.85;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            bot.energy -= 4.8 * fire_cost_mult;
+                            bot.fire_cd = 1.15;
+                            // permanent weapon (no ammo drain)
                             let sr = [150.0, 168.0, 186.0, 205.0, 225.0][(lv - 1) as usize];
                             let dmg = [18.0, 22.0, 27.0, 31.0, 36.0][(lv - 1) as usize];
                             shockwave_blasts.push((bot.id.clone(), bot.x, bot.y, sr, dmg));
                         }
                         WEAPON_PLASMA_NOVA => {
-                            bot.energy -= 4.0 * fire_cost_mult;
-                            bot.fire_cd = 0.85;
-                            bot.weapon_ammo = bot.weapon_ammo.saturating_sub(1);
+                            bot.energy -= 5.5 * fire_cost_mult;
+                            bot.fire_cd = 1.35;
+                            // permanent weapon (no ammo drain)
                             let pr = [120.0, 134.0, 148.0, 162.0, 175.0][(lv - 1) as usize];
                             let dps = [18.0, 21.0, 25.0, 28.0, 32.0][(lv - 1) as usize];
                             let direct = [10.0, 12.0, 14.0, 16.0, 18.0][(lv - 1) as usize];
@@ -1739,10 +1753,7 @@ impl ArenaWorld {
                         }
                     }
 
-                    if bot.weapon != WEAPON_PULSE && bot.weapon_ammo == 0 {
-                        bot.weapon = WEAPON_PULSE;
-                        bot.weapon_ttl = 0.0;
-                    }
+                    // Weapons are permanent once picked up until replaced or death
                 }
             }
 
@@ -1808,6 +1819,24 @@ impl ArenaWorld {
         drop(rng);
 
         for mut b in spawned_bullets {
+            if b.weapon == WEAPON_MINE {
+                let mut mine_indices: Vec<usize> = self
+                    .bullets
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, x)| x.weapon == WEAPON_MINE && x.owner_id == b.owner_id)
+                    .map(|(idx, _)| idx)
+                    .collect();
+                while mine_indices.len() >= 4 {
+                    let oldest = mine_indices.remove(0);
+                    self.bullets.remove(oldest);
+                    for idx in &mut mine_indices {
+                        if *idx > oldest {
+                            *idx -= 1;
+                        }
+                    }
+                }
+            }
             b.id = self.alloc_id();
             self.bullets.push(b);
         }
@@ -2677,6 +2706,20 @@ impl ArenaWorld {
 
         // Spawn Vortex gravity fields & advance existing vortices
         for (owner_id, vx, vy, r, dur, dps, kind) in new_vortices {
+            let max_per_owner = if kind == 1 { 2usize } else { 1usize };
+            loop {
+                let existing: Vec<usize> = self
+                    .vortices
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.owner_id == owner_id && f.kind == kind)
+                    .map(|(idx, _)| idx)
+                    .collect();
+                if existing.len() < max_per_owner {
+                    break;
+                }
+                self.vortices.remove(existing[0]);
+            }
             let id = self.alloc_id();
             self.vortices.push(VortexField {
                 id,
@@ -3088,6 +3131,11 @@ impl ArenaWorld {
             build_id: ARENA_BUILD_ID,
             arena_size: ARENA_SIZE,
             center_radius: CENTER_ZONE_RADIUS,
+            center_x: self.center_x,
+            center_y: self.center_y,
+            next_center_x: self.next_center.map(|(x, _)| x),
+            next_center_y: self.next_center.map(|(_, y)| y),
+            center_shift_sec: self.center_shift_timer.max(0.0),
             player_count,
             pillars: self.pillars.to_vec(),
             nebulae: self.nebulae.to_vec(),
@@ -3141,7 +3189,7 @@ impl ArenaWorld {
         self.weapon_spawn_timer -= DT;
         if self.weapon_spawn_timer <= 0.0 {
             let mut rng = rand::thread_rng();
-            self.weapon_spawn_timer = rng.gen_range(1.6..3.2);
+            self.weapon_spawn_timer = rng.gen_range(4.5..7.5);
             if self.weapon_pickups.len() < MAX_GROUND_WEAPONS {
                 let (x, y) = self.pick_open_point(80.0);
                 let weapon = rng.gen_range(WEAPON_SHOTGUN..=WEAPON_PLASMA_NOVA);
@@ -3473,12 +3521,12 @@ impl ArenaWorld {
             self.center_orb_timer += center_step;
             spawned_center += 1;
             if center_count < center_target {
-                let center = ARENA_SIZE * 0.5;
+                let (cx, cy) = (self.center_x, self.center_y);
                 for _ in 0..12 {
                     let angle = rng.gen_range(0.0..std::f32::consts::TAU);
                     let dist = rng.gen_range(0.0f32..1.0f32).sqrt() * (CENTER_ZONE_RADIUS - 30.0);
-                    let x = center + angle.cos() * dist;
-                    let y = center + angle.sin() * dist;
+                    let x = (cx + angle.cos() * dist).clamp(40.0, ARENA_SIZE - 40.0);
+                    let y = (cy + angle.sin() * dist).clamp(40.0, ARENA_SIZE - 40.0);
                     if self.is_clear_of_bots(x, y, 50.0) {
                         let id = self.alloc_id();
                         self.orbs.push(EnergyOrb {
@@ -3499,6 +3547,80 @@ impl ArenaWorld {
         }
         if self.center_orb_timer < 0.0 {
             self.center_orb_timer = center_step;
+        }
+    }
+
+    fn advance_moving_pillars(&mut self) {
+        let min_b = 420.0;
+        let max_b = ARENA_SIZE - 420.0;
+        for i in 0..6 {
+            self.pillars[i].x += self.pillar_vels[i].0 * DT;
+            self.pillars[i].y += self.pillar_vels[i].1 * DT;
+            if self.pillars[i].x < min_b {
+                self.pillars[i].x = min_b;
+                self.pillar_vels[i].0 = self.pillar_vels[i].0.abs();
+            } else if self.pillars[i].x > max_b {
+                self.pillars[i].x = max_b;
+                self.pillar_vels[i].0 = -self.pillar_vels[i].0.abs();
+            }
+            if self.pillars[i].y < min_b {
+                self.pillars[i].y = min_b;
+                self.pillar_vels[i].1 = self.pillar_vels[i].1.abs();
+            } else if self.pillars[i].y > max_b {
+                self.pillars[i].y = max_b;
+                self.pillar_vels[i].1 = -self.pillar_vels[i].1.abs();
+            }
+        }
+        let min_sep = 420.0f32;
+        for i in 0..6 {
+            for j in (i + 1)..6 {
+                let dx = self.pillars[j].x - self.pillars[i].x;
+                let dy = self.pillars[j].y - self.pillars[i].y;
+                let d2 = dx * dx + dy * dy;
+                if d2 > 1.0 && d2 < min_sep * min_sep {
+                    let dist = d2.sqrt();
+                    let nx = dx / dist;
+                    let ny = dy / dist;
+                    let push = (min_sep - dist) * 0.5;
+                    self.pillars[i].x -= nx * push;
+                    self.pillars[i].y -= ny * push;
+                    self.pillars[j].x += nx * push;
+                    self.pillars[j].y += ny * push;
+                    let rel = (self.pillar_vels[i].0 - self.pillar_vels[j].0) * nx
+                        + (self.pillar_vels[i].1 - self.pillar_vels[j].1) * ny;
+                    if rel > 0.0 {
+                        self.pillar_vels[i].0 -= rel * nx;
+                        self.pillar_vels[i].1 -= rel * ny;
+                        self.pillar_vels[j].0 += rel * nx;
+                        self.pillar_vels[j].1 += rel * ny;
+                    }
+                }
+            }
+        }
+    }
+
+    fn advance_dynamic_center(&mut self) {
+        self.center_shift_timer -= DT;
+        if self.center_shift_timer <= 8.0 && self.next_center.is_none() {
+            let mut rng = rand::thread_rng();
+            let mut chosen = (ARENA_SIZE * 0.5, ARENA_SIZE * 0.5);
+            for _ in 0..24 {
+                let nx = rng.gen_range(1100.0..(ARENA_SIZE - 1100.0));
+                let ny = rng.gen_range(1100.0..(ARENA_SIZE - 1100.0));
+                if dist_sq(nx, ny, self.center_x, self.center_y) >= 1400.0 * 1400.0 {
+                    chosen = (nx, ny);
+                    break;
+                }
+            }
+            self.next_center = Some(chosen);
+        }
+        if self.center_shift_timer <= 0.0 {
+            if let Some((nx, ny)) = self.next_center.take() {
+                self.center_x = nx;
+                self.center_y = ny;
+            }
+            let mut rng = rand::thread_rng();
+            self.center_shift_timer = rng.gen_range(75.0..110.0);
         }
     }
 
@@ -3619,7 +3741,7 @@ fn apply_bot_damage(
         bot.kill_streak = 0;
         bot.combat_grace = 0.0;
         bot.charge = 0.0;
-        if bot.weapon != WEAPON_PULSE && bot.weapon_ammo > 0 {
+        if bot.weapon != WEAPON_PULSE {
             dropped_weapons.push((bot.x, bot.y, bot.weapon));
         }
         bot.weapon = WEAPON_PULSE;
@@ -3724,26 +3846,21 @@ pub fn weapon_level(energy: f32) -> u8 {
     }
 }
 
+fn initial_pillar_vels() -> [(f32, f32); 6] {
+    let speeds = [36.0f32, 42.0, 34.0, 44.0, 38.0, 40.0];
+    let mut out = [(0.0f32, 0.0f32); 6];
+    for i in 0..6 {
+        let ang = (i as f32) * 1.15 + 0.45;
+        out[i] = (ang.cos() * speeds[i], ang.sin() * speeds[i]);
+    }
+    out
+}
+
 fn weapon_default_ammo(weapon: u8) -> u8 {
-    match weapon {
-        WEAPON_SHOTGUN => 14,
-        WEAPON_RAILGUN => 10,
-        WEAPON_HOMING => 14,
-        WEAPON_NOVA => 10,
-        WEAPON_BOOMERANG => 12,
-        WEAPON_CLUSTER => 10,
-        WEAPON_ARC => 14,
-        WEAPON_PIERCER => 10,
-        WEAPON_EMP => 8,
-        WEAPON_RICOCHET => 14,
-        WEAPON_MINIGUN => 42,
-        WEAPON_MINE => 10,
-        WEAPON_VORTEX => 7,
-        WEAPON_SIPHON => 14,
-        WEAPON_MORTAR => 8,
-        WEAPON_SHOCKWAVE => 8,
-        WEAPON_PLASMA_NOVA => 8,
-        _ => 0,
+    if weapon >= WEAPON_SHOTGUN && weapon <= WEAPON_PLASMA_NOVA {
+        99
+    } else {
+        0
     }
 }
 
@@ -3877,7 +3994,7 @@ mod tests {
         assert_eq!(next_world.bots[0].deaths, 3);
         assert_eq!(next_world.bots[0].assists, 5);
         assert_eq!(next_world.bots[0].weapon, WEAPON_SIPHON);
-        assert_eq!(next_world.bots[0].weapon_ammo, 4);
+        assert_eq!(next_world.bots[0].weapon_ammo, 99);
     }
 
 
@@ -4019,9 +4136,9 @@ mod tests {
 
     #[test]
     fn new_aoe_weapons_and_mobility_constants_work() {
-        assert_eq!(weapon_default_ammo(WEAPON_MORTAR), 8);
-        assert_eq!(weapon_default_ammo(WEAPON_SHOCKWAVE), 8);
-        assert_eq!(weapon_default_ammo(WEAPON_PLASMA_NOVA), 8);
+        assert_eq!(weapon_default_ammo(WEAPON_MORTAR), 99);
+        assert_eq!(weapon_default_ammo(WEAPON_SHOCKWAVE), 99);
+        assert_eq!(weapon_default_ammo(WEAPON_PLASMA_NOVA), 99);
         assert!((DASH_DURATION - 0.26).abs() < 1e-4);
         let pillars = arena_pillars();
         let p = pillars[0];
@@ -4048,7 +4165,40 @@ mod tests {
         assert_eq!(world.bots[0].kills, 0);
         assert_eq!(world.bots[0].kill_streak, 0);
         assert_eq!(world.bots[0].weapon, WEAPON_PULSE);
-        assert_eq!(world.weapon_pickups.len(), 14);
+        assert_eq!(world.weapon_pickups.len(), 10);
+    }
+
+
+    #[test]
+    fn pillars_move_and_center_zone_relocates_with_warning() {
+        let mut world = ArenaWorld::new();
+        let p0 = world.pillars[0];
+        world.step();
+        assert!((world.pillars[0].x - p0.x).abs() > 0.1 || (world.pillars[0].y - p0.y).abs() > 0.1);
+
+        let old_center = (world.center_x, world.center_y);
+        world.center_shift_timer = 7.5;
+        let snap_warn = world.step();
+        assert!(snap_warn.next_center_x.is_some() && snap_warn.next_center_y.is_some());
+
+        world.center_shift_timer = 0.01;
+        let snap_moved = world.step();
+        assert!((snap_moved.center_x - old_center.0).abs() > 1.0 || (snap_moved.center_y - old_center.1).abs() > 1.0);
+        assert!(snap_moved.next_center_x.is_none());
+    }
+
+    #[test]
+    fn permanent_weapons_do_not_expire_and_keep_ammo_99() {
+        let mut world = ArenaWorld::new();
+        world.bots[0].alive = true;
+        world.bots[0].weapon = WEAPON_MORTAR;
+        world.bots[0].weapon_ammo = 1;
+        world.bots[0].weapon_ttl = 0.01;
+        for _ in 0..5 {
+            world.step();
+        }
+        assert_eq!(world.bots[0].weapon, WEAPON_MORTAR);
+        assert_eq!(world.bots[0].weapon_ammo, 99);
     }
 
     #[test]
