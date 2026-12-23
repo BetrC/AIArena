@@ -44,7 +44,7 @@ pub const ACTION_FIRE: u32 = 1 << 0;
 pub const ACTION_DASH: u32 = 1 << 1;
 pub const ACTION_CHARGE: u32 = 1 << 2;
 
-pub const PILLAR_RADIUS: f32 = 78.0;
+pub const PILLAR_RADIUS: f32 = 156.0;
 pub const NEBULA_RADIUS: f32 = 320.0;
 pub const AIRDROP_RADIUS: f32 = 34.0;
 pub const AIRDROP_MAX_HP: f32 = 120.0;
@@ -56,12 +56,12 @@ pub struct CircleZone {
     pub r: f32,
 }
 
-pub fn arena_pillars() -> [CircleZone; 6] {
+pub fn arena_pillars() -> [CircleZone; 8] {
     let center = ARENA_SIZE * 0.5;
-    let dist = 1520.0;
-    let mut out = [CircleZone { x: 0.0, y: 0.0, r: PILLAR_RADIUS }; 6];
+    let dist = 1650.0;
+    let mut out = [CircleZone { x: 0.0, y: 0.0, r: PILLAR_RADIUS }; 8];
     for (i, slot) in out.iter_mut().enumerate() {
-        let deg = 30.0 + (i as f32) * 60.0;
+        let deg = 22.5 + (i as f32) * 45.0;
         let rad = deg.to_radians();
         slot.x = center + rad.cos() * dist;
         slot.y = center + rad.sin() * dist;

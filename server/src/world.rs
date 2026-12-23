@@ -18,7 +18,7 @@ use crate::protocol::{
 use crate::sandbox::WasmBotInstance;
 use crate::storage::unix_now;
 
-pub const ARENA_BUILD_ID: &str = "v5.2-dynamic-arena";
+pub const ARENA_BUILD_ID: &str = "v5.3-giant-pillars";
 
 const MIN_ACTIVE_BOTS: usize = 8;
 const NORMAL_ORB_TARGET: usize = 360;
@@ -260,8 +260,8 @@ pub struct BotStatusResponse {
 pub struct ArenaWorld {
     tick: u32,
     next_entity_id: u64,
-    pillars: [CircleZone; 6],
-    pillar_vels: [(f32, f32); 6],
+    pillars: [CircleZone; 8],
+    pillar_vels: [(f32, f32); 8],
     nebulae: [CircleZone; 4],
     center_x: f32,
     center_y: f32,
@@ -3551,9 +3551,9 @@ impl ArenaWorld {
     }
 
     fn advance_moving_pillars(&mut self) {
-        let min_b = 420.0;
-        let max_b = ARENA_SIZE - 420.0;
-        for i in 0..6 {
+        let min_b = 460.0;
+        let max_b = ARENA_SIZE - 460.0;
+        for i in 0..8 {
             self.pillars[i].x += self.pillar_vels[i].0 * DT;
             self.pillars[i].y += self.pillar_vels[i].1 * DT;
             if self.pillars[i].x < min_b {
@@ -3571,9 +3571,9 @@ impl ArenaWorld {
                 self.pillar_vels[i].1 = -self.pillar_vels[i].1.abs();
             }
         }
-        let min_sep = 420.0f32;
-        for i in 0..6 {
-            for j in (i + 1)..6 {
+        let min_sep = 540.0f32;
+        for i in 0..8 {
+            for j in (i + 1)..8 {
                 let dx = self.pillars[j].x - self.pillars[i].x;
                 let dy = self.pillars[j].y - self.pillars[i].y;
                 let d2 = dx * dx + dy * dy;
@@ -3846,11 +3846,11 @@ pub fn weapon_level(energy: f32) -> u8 {
     }
 }
 
-fn initial_pillar_vels() -> [(f32, f32); 6] {
-    let speeds = [36.0f32, 42.0, 34.0, 44.0, 38.0, 40.0];
-    let mut out = [(0.0f32, 0.0f32); 6];
-    for i in 0..6 {
-        let ang = (i as f32) * 1.15 + 0.45;
+fn initial_pillar_vels() -> [(f32, f32); 8] {
+    let speeds = [36.0f32, 42.0, 34.0, 44.0, 38.0, 40.0, 35.0, 43.0];
+    let mut out = [(0.0f32, 0.0f32); 8];
+    for i in 0..8 {
+        let ang = (i as f32) * 0.95 + 0.35;
         out[i] = (ang.cos() * speeds[i], ang.sin() * speeds[i]);
     }
     out
@@ -3930,7 +3930,7 @@ fn record_bot_error(logs: &mut VecDeque<BotErrorLog>, tick: u32, message: String
 }
 
 
-fn segment_blocked_by_pillars(ax: f32, ay: f32, bx: f32, by: f32, pillars: &[CircleZone; 6]) -> bool {
+fn segment_blocked_by_pillars(ax: f32, ay: f32, bx: f32, by: f32, pillars: &[CircleZone; 8]) -> bool {
     let dx = bx - ax;
     let dy = by - ay;
     let len_sq = dx * dx + dy * dy;
