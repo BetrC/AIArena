@@ -65,6 +65,7 @@ export function App() {
   const [ownerKey] = useState<string>(getOrCreateOwnerKey);
   const [snapshot, setSnapshot] = useState<WorldSnapshot | null>(null);
   const [connected, setConnected] = useState(false);
+  const [bwKbs, setBwKbs] = useState<number>(0);
   const [followBotId, setFollowBotId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
@@ -160,6 +161,8 @@ export function App() {
     const decoder = new WireV3Decoder();
     let decodeChain = Promise.resolve();
     let lastUiSync = 0;
+    let bwBytes = 0;
+    let bwWindowStart = performance.now();
 
     const handleSnapshot = (data: WorldSnapshot) => {
       if (disposed) return;
@@ -192,6 +195,7 @@ export function App() {
       ws.onclose = () => {
         if (wsRef.current === ws) wsRef.current = null;
         setConnected(false);
+        setBwKbs(0);
         if (!disposed) {
           reconnectTimer = window.setTimeout(connect, 1500);
         }
@@ -243,6 +247,21 @@ export function App() {
           });
         }
         };
+
+        const byteLen =
+          msg.data instanceof ArrayBuffer
+            ? msg.data.byteLength
+            : typeof msg.data === 'string'
+              ? msg.data.length
+              : 0;
+        bwBytes += byteLen;
+        const bwNow = performance.now();
+        if (bwNow - bwWindowStart >= 1000) {
+          const kbs = (bwBytes / 1024) / ((bwNow - bwWindowStart) / 1000);
+          setBwKbs(kbs);
+          bwBytes = 0;
+          bwWindowStart = bwNow;
+        }
 
         if (msg.data instanceof ArrayBuffer) {
           const buf = msg.data;
@@ -409,7 +428,7 @@ export function App() {
               AI ARENA
             </span>
           </div>
-          <div className="flex items-center gap-2 text-[11px] text-slate-300">
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-300 whitespace-nowrap">
             <span className="flex items-center gap-1">
               <Radio className={`w-3 h-3 ${connected ? 'text-emerald-400 animate-pulse' : 'text-rose-400'}`} />
               {connected ? '24H 激战' : '重连中'}
@@ -422,6 +441,11 @@ export function App() {
                 {typeof snapshot.viewer_count === 'number' && (
                   <span className="text-slate-400" title="当前在线客户端数量">
                     · 在线 <b className="text-cyan-300">{snapshot.viewer_count}</b>
+                  </span>
+                )}
+                {connected && (
+                  <span className="text-slate-400 font-mono" title="实时 WebSocket 下行带宽">
+                    · <b className="text-emerald-300">{bwKbs.toFixed(1)}</b>KB/s
                   </span>
                 )}
               </>
