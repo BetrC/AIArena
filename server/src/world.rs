@@ -2112,7 +2112,37 @@ impl ArenaWorld {
                 }
 
                 if bot.shield > 0.0 {
-                    if bullet.pierce_left == 0 {
+                    if bullet.weapon == WEAPON_RICOCHET && bullet.bounces_left > 0 {
+                        bullet.bounces_left -= 1;
+                        bullet.bounced = true;
+                        let dx = prev_x - bot.x;
+                        let dy = prev_y - bot.y;
+                        let d = (dx * dx + dy * dy).sqrt();
+                        let (nx, ny) = if d > 1e-3 {
+                            (dx / d, dy / d)
+                        } else {
+                            let spd = (bullet.vx * bullet.vx + bullet.vy * bullet.vy).sqrt().max(1.0);
+                            (-bullet.vx / spd, -bullet.vy / spd)
+                        };
+                        let dot = bullet.vx * nx + bullet.vy * ny;
+                        if dot < 0.0 {
+                            bullet.vx -= 2.0 * dot * nx;
+                            bullet.vy -= 2.0 * dot * ny;
+                        } else {
+                            bullet.vx = -bullet.vx;
+                            bullet.vy = -bullet.vy;
+                        }
+                        let push_r = hit_r + 3.0;
+                        bullet.x = (bot.x + nx * push_r).clamp(8.0, ARENA_SIZE - 8.0);
+                        bullet.y = (bot.y + ny * push_r).clamp(8.0, ARENA_SIZE - 8.0);
+                        bullet.hit_ids.clear();
+                        bullet.hit_ids.push(bot.id.clone());
+                        events.push(ArenaEvent::Bounce {
+                            x: bullet.x,
+                            y: bullet.y,
+                            color: bullet.color.clone(),
+                        });
+                    } else if bullet.pierce_left == 0 {
                         bullet_dead[bi] = true;
                     }
                     events.push(ArenaEvent::Clash {
@@ -2157,7 +2187,39 @@ impl ArenaWorld {
                     ));
                 }
 
-                if bullet.pierce_left > 0 {
+                if bullet.weapon == WEAPON_RICOCHET && bullet.bounces_left > 0 {
+                    bullet.bounces_left -= 1;
+                    bullet.bounced = true;
+                    let dx = prev_x - bot.x;
+                    let dy = prev_y - bot.y;
+                    let d = (dx * dx + dy * dy).sqrt();
+                    let (nx, ny) = if d > 1e-3 {
+                        (dx / d, dy / d)
+                    } else {
+                        let spd = (bullet.vx * bullet.vx + bullet.vy * bullet.vy).sqrt().max(1.0);
+                        (-bullet.vx / spd, -bullet.vy / spd)
+                    };
+                    let dot = bullet.vx * nx + bullet.vy * ny;
+                    if dot < 0.0 {
+                        bullet.vx -= 2.0 * dot * nx;
+                        bullet.vy -= 2.0 * dot * ny;
+                    } else {
+                        bullet.vx = -bullet.vx;
+                        bullet.vy = -bullet.vy;
+                    }
+                    let push_r = hit_r + 3.0;
+                    bullet.x = (bot.x + nx * push_r).clamp(8.0, ARENA_SIZE - 8.0);
+                    bullet.y = (bot.y + ny * push_r).clamp(8.0, ARENA_SIZE - 8.0);
+                    bullet.damage = (bullet.damage * 1.15).min(90.0);
+                    bullet.hit_ids.clear();
+                    bullet.hit_ids.push(bot.id.clone());
+                    events.push(ArenaEvent::Bounce {
+                        x: bullet.x,
+                        y: bullet.y,
+                        color: bullet.color.clone(),
+                    });
+                    break;
+                } else if bullet.pierce_left > 0 {
                     bullet.pierce_left = bullet.pierce_left.saturating_sub(1);
                     bullet.hit_ids.push(bot.id.clone());
                 } else {
@@ -3463,6 +3525,44 @@ mod tests {
         assert_eq!(next_world.bots[0].weapon_ammo, 4);
     }
 
+
+
+    #[test]
+    fn ricochet_bounces_off_enemy_bot_and_survives() {
+        let mut world = ArenaWorld::new();
+        world.bots[0].alive = true;
+        world.bots[0].shield = 0.0;
+        world.bots[0].x = 2000.0;
+        world.bots[0].y = 2000.0;
+        world.bots[0].energy = 200.0;
+        let victim_id = world.bots[0].id.clone();
+
+        let mut b = make_bullet(
+            "shooter-test",
+            1970.0,
+            2000.0,
+            620.0,
+            0.0,
+            1.9,
+            7.0,
+            20.0,
+            0.01,
+            WEAPON_RICOCHET,
+            false,
+            "#fde047",
+        );
+        b.id = world.alloc_id();
+        b.bounces_left = 4;
+        let bid = b.id;
+        world.bullets.push(b);
+
+        let snap = world.step();
+        let survived = snap.bullets.iter().find(|x| x.id == bid).expect("ricochet bullet should survive after enemy hit");
+        assert!(survived.bounced, "ricochet bullet should be marked bounced");
+        assert!(survived.vx < 0.0, "ricochet bullet should reflect backward off enemy");
+        let victim = world.bots.iter().find(|x| x.id == victim_id).unwrap();
+        assert!(victim.energy < 200.0, "enemy should have taken ricochet damage");
+    }
 
     #[test]
     fn new_aoe_weapons_and_mobility_constants_work() {
