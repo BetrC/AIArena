@@ -24,7 +24,7 @@ const MIN_ACTIVE_BOTS: usize = 8;
 const NORMAL_ORB_TARGET: usize = 360;
 const CENTER_ORB_TARGET: usize = 90;
 const NORMAL_ORB_REGEN_SEC: f32 = 0.12;
-const CENTER_ORB_REGEN_SEC: f32 = 0.32;
+const CENTER_ORB_REGEN_SEC: f32 = 0.25;
 
 const START_ENERGY: f32 = 100.0;
 const FIRE_COST: f32 = 1.5;
