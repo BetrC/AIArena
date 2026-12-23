@@ -268,31 +268,8 @@ impl ClientWireV4 {
                         }
                     }
                 }
-                let mut need_send = true;
-                if mask == 0 {
-                    if let Some(p) = prev {
-                        if p.in_view {
-                            let elapsed_ticks = snap.t.wrapping_sub(p.last_tick) as f32;
-                            let dt = (elapsed_ticks / 20.0).min(0.6);
-                            let pred_x = p.last_x + p.last_vx * dt;
-                            let pred_y = p.last_y + p.last_vy * dt;
-                            let err_sq = (bot.x - pred_x).powi(2) + (bot.y - pred_y).powi(2);
-                            let dvx = (bot.vx - p.last_vx).abs();
-                            let dvy = (bot.vy - p.last_vy).abs();
-                            let mut daim = (bot.aim - p.last_aim).abs();
-                            if daim > std::f32::consts::PI {
-                                daim = std::f32::consts::TAU - daim;
-                            }
-                            if err_sq < 36.0 && dvx < 18.0 && dvy < 18.0 && daim < 0.14 && elapsed_ticks < 20.0 {
-                                need_send = false;
-                            }
-                        }
-                    }
-                }
-                if need_send {
-                    self.sent_bots.insert(sid, next_cold);
-                    in_view_bots.push((bot, sid, mask, next_cold));
-                }
+                self.sent_bots.insert(sid, next_cold);
+                in_view_bots.push((bot, sid, mask, next_cold));
             } else {
                 let mut updated = prev.unwrap_or(next_cold);
                 updated.in_view = false;
