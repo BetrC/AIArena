@@ -1546,29 +1546,29 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_SIPHON => {
-                            bot.energy -= 2.0 * fire_cost_mult;
-                            bot.fire_cd = 0.40;
+                            bot.energy -= 3.4 * fire_cost_mult;
+                            bot.fire_cd = 0.62;
                             // permanent weapon (no ammo drain)
-                            let count = [1i32, 1, 2, 2, 3][(lv - 1) as usize];
-                            let ratio = [0.60, 0.70, 0.80, 0.90, 1.00][(lv - 1) as usize];
-                            let dmg = [20.0, 24.0, 22.0, 25.0, 26.0][(lv - 1) as usize];
+                            let count = [1i32, 1, 1, 2, 2][(lv - 1) as usize];
+                            let ratio = [0.30, 0.35, 0.40, 0.45, 0.50][(lv - 1) as usize];
+                            let dmg = [15.0, 18.0, 21.0, 18.0, 21.0][(lv - 1) as usize];
                             for i in 0..count {
                                 let frac = if count > 1 {
                                     (i as f32) / ((count - 1) as f32) - 0.5
                                 } else {
                                     0.0
                                 };
-                                let ang = bot.aim + frac * 0.22;
+                                let ang = bot.aim + frac * 0.20;
                                 let mut b = make_bullet(
                                     &bot.id,
                                     bot.x + ang.cos() * muzzle_dist,
                                     bot.y + ang.sin() * muzzle_dist,
-                                    ang.cos() * 680.0,
-                                    ang.sin() * 680.0,
-                                    0.95,
-                                    6.2,
+                                    ang.cos() * 650.0,
+                                    ang.sin() * 650.0,
+                                    0.90,
+                                    6.0,
                                     dmg,
-                                    0.015,
+                                    0.008,
                                     WEAPON_SIPHON,
                                     false,
                                     "#ec4899",
@@ -2536,7 +2536,7 @@ impl ArenaWorld {
                         bullet.owner_id.clone(),
                         bot.x,
                         bot.y,
-                        total_dmg * bullet.siphon_ratio,
+                        (total_dmg * bullet.siphon_ratio).min(18.0),
                     ));
                 }
                 if bullet.chain_jumps > 0 {

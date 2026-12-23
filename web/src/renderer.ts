@@ -2310,7 +2310,7 @@ export class ArenaRenderer {
       if (weaponMeta) {
         ctx.fillStyle = WEAPON_LEVEL_COLORS[lv] ?? weaponMeta.color;
         ctx.fillText(
-          `${Math.round(bot.energy)} · ${weaponMeta.short} Lv${lv}×${bot.ammo}`,
+          `${Math.round(bot.energy)} · ${weaponMeta.short} Lv${lv}`,
           rx,
           ry + r + 43,
         );
