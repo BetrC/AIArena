@@ -1763,8 +1763,94 @@ export class ArenaRenderer {
         ctx.moveTo(beamTailX * 0.3 + x * 0.7, beamTailY * 0.3 + y * 0.7);
         ctx.lineTo(x, y);
         ctx.stroke();
-      } else if (b.weapon === 4 || b.weapon === 6 || b.weapon === 15 || b.weapon === 17) {
-        const orbColor = b.weapon === 17 ? '#fb7185' : b.weapon === 15 ? '#f97316' : b.weapon === 6 ? '#fb923c' : '#84cc16';
+      } else if (b.weapon === 15) {
+        const pulse = 1 + Math.sin(now * 0.03 + b.id) * 0.22;
+        const glow = ctx.createRadialGradient(x, y, 3, x, y, 26 * pulse);
+        glow.addColorStop(0, '#ffffff');
+        glow.addColorStop(0.35, '#fb923c');
+        glow.addColorStop(0.7, 'rgba(239, 68, 68, 0.55)');
+        glow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(x, y, 26 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(x, y, 14 * pulse, now * 0.012, now * 0.012 + Math.PI * 1.3);
+        ctx.stroke();
+      } else if (b.weapon === 17) {
+        const pulse = 1 + Math.sin(now * 0.035 + b.id) * 0.2;
+        const glow = ctx.createRadialGradient(x, y, 2, x, y, 22 * pulse);
+        glow.addColorStop(0, '#fff7ed');
+        glow.addColorStop(0.35, '#fb7185');
+        glow.addColorStop(0.75, 'rgba(249, 115, 22, 0.45)');
+        glow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(x, y, 22 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(253, 186, 116, 0.85)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(tailX, tailY);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      } else if (b.weapon === 1) {
+        const grad = ctx.createLinearGradient(tailX, tailY, x, y);
+        grad.addColorStop(0, 'rgba(249, 115, 22, 0)');
+        grad.addColorStop(0.6, '#fb923c');
+        grad.addColorStop(1, '#fef08a');
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 6.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(tailX, tailY);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      } else if (b.weapon === 3) {
+        ctx.strokeStyle = 'rgba(232, 121, 249, 0.75)';
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(tailX, tailY);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(10, 0);
+        ctx.lineTo(-4, 5);
+        ctx.lineTo(-4, -5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      } else if (b.weapon === 7) {
+        const glow = ctx.createRadialGradient(x, y, 2, x, y, 16);
+        glow.addColorStop(0, '#ffffff');
+        glow.addColorStop(0.45, '#60a5fa');
+        glow.addColorStop(1, 'rgba(96, 165, 250, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(x, y, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#bfdbfe';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(x, y, 9 + Math.sin(now * 0.06 + b.id) * 3, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (b.weapon === 11) {
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x - b.vx * 0.075, y - b.vy * 0.075);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      } else if (b.weapon === 4 || b.weapon === 6) {
+        const orbColor = b.weapon === 6 ? '#fb923c' : '#84cc16';
         const pulse = 1 + Math.sin(now * 0.02 + b.id) * 0.16;
         const orbGlow = ctx.createRadialGradient(x, y, 2, x, y, 18 * pulse);
         orbGlow.addColorStop(0, '#ffffff');

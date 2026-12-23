@@ -18,7 +18,7 @@ use crate::protocol::{
 use crate::sandbox::WasmBotInstance;
 use crate::storage::unix_now;
 
-pub const ARENA_BUILD_ID: &str = "v5.0-admin-6hz";
+pub const ARENA_BUILD_ID: &str = "v5.1-juicy-weapons";
 
 const MIN_ACTIVE_BOTS: usize = 8;
 const NORMAL_ORB_TARGET: usize = 360;
@@ -49,9 +49,9 @@ const ORBIT_RECHARGE_SEC: f32 = 8.0;
 const ORBIT_ROT_SPEED: f32 = 2.6;
 const ORBIT_SHIELD_RADIUS: f32 = 9.5;
 
-const WEAPON_HOLD_SEC: f32 = 24.0;
+const WEAPON_HOLD_SEC: f32 = 36.0;
 const WEAPON_PICKUP_TTL: f32 = 38.0;
-const MAX_GROUND_WEAPONS: usize = 12;
+const MAX_GROUND_WEAPONS: usize = 26;
 const ASSIST_ENERGY_REWARD: f32 = 20.0;
 
 const DASH_COST: f32 = 10.0;
@@ -283,7 +283,7 @@ impl ArenaWorld {
             airdrop: AirdropPhase::Cooldown(AIRDROP_FIRST_DELAY),
             normal_orb_timer: NORMAL_ORB_REGEN_SEC,
             center_orb_timer: CENTER_ORB_REGEN_SEC,
-            weapon_spawn_timer: 5.0,
+            weapon_spawn_timer: 0.5,
             bots: Vec::new(),
             bullets: Vec::new(),
             vortices: Vec::new(),
@@ -292,6 +292,21 @@ impl ArenaWorld {
         };
         world.seed_initial_orbs();
         world.rebalance_house_bots();
+        {
+            let mut rng = rand::thread_rng();
+            for _ in 0..14 {
+                let (x, y) = world.pick_open_point(80.0);
+                let weapon = rng.gen_range(WEAPON_SHOTGUN..=WEAPON_PLASMA_NOVA);
+                let id = world.alloc_id();
+                world.weapon_pickups.push(WeaponPickup {
+                    id,
+                    x,
+                    y,
+                    weapon,
+                    ttl: WEAPON_PICKUP_TTL,
+                });
+            }
+        }
         world
     }
 
@@ -3000,7 +3015,7 @@ impl ArenaWorld {
                 if !bot.alive {
                     continue;
                 }
-                let collect_r = energy_to_radius(bot.energy) + 22.0;
+                let collect_r = energy_to_radius(bot.energy) + 36.0;
                 if dist_sq(wp.x, wp.y, bot.x, bot.y) <= collect_r * collect_r {
                     bot.weapon = wp.weapon;
                     bot.weapon_ammo = weapon_default_ammo(wp.weapon);
@@ -3027,7 +3042,7 @@ impl ArenaWorld {
         self.weapon_spawn_timer -= DT;
         if self.weapon_spawn_timer <= 0.0 {
             let mut rng = rand::thread_rng();
-            self.weapon_spawn_timer = rng.gen_range(6.0..13.0);
+            self.weapon_spawn_timer = rng.gen_range(1.6..3.2);
             if self.weapon_pickups.len() < MAX_GROUND_WEAPONS {
                 let (x, y) = self.pick_open_point(80.0);
                 let weapon = rng.gen_range(WEAPON_SHOTGUN..=WEAPON_PLASMA_NOVA);
@@ -3612,23 +3627,23 @@ pub fn weapon_level(energy: f32) -> u8 {
 
 fn weapon_default_ammo(weapon: u8) -> u8 {
     match weapon {
-        WEAPON_SHOTGUN => 8,
-        WEAPON_RAILGUN => 6,
-        WEAPON_HOMING => 8,
-        WEAPON_NOVA => 6,
-        WEAPON_BOOMERANG => 7,
-        WEAPON_CLUSTER => 6,
-        WEAPON_ARC => 8,
-        WEAPON_PIERCER => 6,
-        WEAPON_EMP => 5,
-        WEAPON_RICOCHET => 8,
-        WEAPON_MINIGUN => 24,
-        WEAPON_MINE => 6,
-        WEAPON_VORTEX => 4,
-        WEAPON_SIPHON => 8,
-        WEAPON_MORTAR => 4,
-        WEAPON_SHOCKWAVE => 4,
-        WEAPON_PLASMA_NOVA => 4,
+        WEAPON_SHOTGUN => 14,
+        WEAPON_RAILGUN => 10,
+        WEAPON_HOMING => 14,
+        WEAPON_NOVA => 10,
+        WEAPON_BOOMERANG => 12,
+        WEAPON_CLUSTER => 10,
+        WEAPON_ARC => 14,
+        WEAPON_PIERCER => 10,
+        WEAPON_EMP => 8,
+        WEAPON_RICOCHET => 14,
+        WEAPON_MINIGUN => 42,
+        WEAPON_MINE => 10,
+        WEAPON_VORTEX => 7,
+        WEAPON_SIPHON => 14,
+        WEAPON_MORTAR => 8,
+        WEAPON_SHOCKWAVE => 8,
+        WEAPON_PLASMA_NOVA => 8,
         _ => 0,
     }
 }
@@ -3905,9 +3920,9 @@ mod tests {
 
     #[test]
     fn new_aoe_weapons_and_mobility_constants_work() {
-        assert_eq!(weapon_default_ammo(WEAPON_MORTAR), 4);
-        assert_eq!(weapon_default_ammo(WEAPON_SHOCKWAVE), 4);
-        assert_eq!(weapon_default_ammo(WEAPON_PLASMA_NOVA), 4);
+        assert_eq!(weapon_default_ammo(WEAPON_MORTAR), 8);
+        assert_eq!(weapon_default_ammo(WEAPON_SHOCKWAVE), 8);
+        assert_eq!(weapon_default_ammo(WEAPON_PLASMA_NOVA), 8);
         assert!((DASH_DURATION - 0.26).abs() < 1e-4);
         let pillars = arena_pillars();
         let p = pillars[0];
