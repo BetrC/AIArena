@@ -3,6 +3,7 @@ mod house_bots;
 mod protocol;
 mod sandbox;
 mod storage;
+mod wire;
 mod world;
 
 use std::fs;
@@ -12,12 +13,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Multipart, Path, State};
+use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
@@ -35,7 +36,8 @@ struct AppState {
     sandbox: WasmSandboxEngine,
     compiler: CloudRustCompiler,
     storage: Mutex<BotStorage>,
-    snapshot_tx: broadcast::Sender<Arc<String>>,
+    snapshot_tx: broadcast::Sender<Arc<Vec<u8>>>,
+    latest_snapshot: Mutex<Option<protocol::WorldSnapshot>>,
 }
 
 const MAX_BOTS_PER_OWNER: usize = 2;
@@ -103,13 +105,14 @@ async fn main() {
         }
     }
 
-    let (snapshot_tx, _) = broadcast::channel::<Arc<String>>(32);
+    let (snapshot_tx, _) = broadcast::channel::<Arc<Vec<u8>>>(32);
     let state = Arc::new(AppState {
         world: Mutex::new(world),
         sandbox,
         compiler,
         storage: Mutex::new(storage),
         snapshot_tx,
+        latest_snapshot: Mutex::new(None),
     });
 
     let sim_state = Arc::clone(&state);
@@ -117,9 +120,12 @@ async fn main() {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(1000 / TICK_HZ));
         let mut ticks_since_save = 0u64;
+        let mut broadcast_div = 0u8;
+        let mut pending_events = Vec::new();
+        let mut wire_encoder = wire::WireEncoder::new();
         loop {
             interval.tick().await;
-            let (snapshot, maybe_live) = {
+            let (mut snapshot, maybe_live) = {
                 let mut world = sim_state.world.lock().unwrap();
                 let snap = world.step();
                 ticks_since_save += 1;
@@ -134,10 +140,27 @@ async fn main() {
             if let Some(live_state) = maybe_live {
                 save_live_state_atomic(&sim_live_path, &live_state);
             }
-            if sim_state.snapshot_tx.receiver_count() > 0 {
-                if let Ok(json) = serde_json::to_string(&snapshot) {
-                    let _ = sim_state.snapshot_tx.send(Arc::new(json));
-                }
+            broadcast_div += 1;
+            if broadcast_div < 2 {
+                pending_events.append(&mut snapshot.events);
+                continue;
+            }
+            broadcast_div = 0;
+            if !pending_events.is_empty() {
+                pending_events.append(&mut snapshot.events);
+                snapshot.events = std::mem::take(&mut pending_events);
+            }
+            let encoded = if sim_state.snapshot_tx.receiver_count() > 0 {
+                wire_encoder.encode_delta(&snapshot)
+            } else {
+                None
+            };
+            {
+                let mut latest = sim_state.latest_snapshot.lock().unwrap();
+                *latest = Some(snapshot);
+            }
+            if let Some(bytes) = encoded {
+                let _ = sim_state.snapshot_tx.send(Arc::new(bytes));
             }
         }
     });
@@ -192,23 +215,57 @@ fn save_live_state_atomic(path: &PathBuf, state: &world::LiveWorldState) {
     }
 }
 
-async fn ws_handler(
-    ws: WebSocketUpgrade,
-    State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, state))
+#[derive(Deserialize)]
+struct WsQuery {
+    v: Option<u8>,
 }
 
-async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>) {
+async fn ws_handler(
+    ws: WebSocketUpgrade,
+    Query(query): Query<WsQuery>,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
+    if query.v == Some(2) {
+        ws.on_upgrade(move |socket| handle_socket_v2(socket, state))
+    } else {
+        ws.on_upgrade(move |socket| handle_socket_legacy(socket))
+    }
+}
+
+async fn handle_socket_legacy(mut socket: WebSocket) {
+    let reload_msg = format!(
+        r#"{{"t":0,"build_id":"{}","arena_size":6400,"center_radius":920,"player_count":0,"pillars":[],"nebulae":[],"airdrop":null,"weapon_pickups":[],"vortices":[],"bots":[],"bullets":[],"orbs":[],"events":[],"leaderboard":[]}}"#,
+        world::ARENA_BUILD_ID
+    );
+    let _ = socket.send(Message::Text(reload_msg.into())).await;
+}
+
+fn encode_latest_full(state: &AppState) -> Option<Vec<u8>> {
+    let snap = state.latest_snapshot.lock().unwrap().clone()?;
+    wire::WireEncoder::encode_full(&snap)
+}
+
+async fn handle_socket_v2(mut socket: WebSocket, state: Arc<AppState>) {
     let mut rx = state.snapshot_tx.subscribe();
+    if let Some(full_bytes) = encode_latest_full(&state) {
+        if socket.send(Message::Binary(full_bytes.into())).await.is_err() {
+            return;
+        }
+    }
     loop {
         match rx.recv().await {
             Ok(payload) => {
-                if socket.send(Message::Text((*payload).clone().into())).await.is_err() {
+                if socket.send(Message::Binary((*payload).clone().into())).await.is_err() {
                     break;
                 }
             }
-            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                if let Some(full_bytes) = encode_latest_full(&state) {
+                    if socket.send(Message::Binary(full_bytes.into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
             Err(broadcast::error::RecvError::Closed) => break,
         }
     }

@@ -15,6 +15,7 @@ import { BotDrawer } from './components/BotDrawer';
 import { ChangelogModal, LATEST_CHANGELOG_VERSION } from './components/ChangelogModal';
 import { Minimap } from './components/Minimap';
 import { ArenaRenderer, MinimapPulse } from './renderer';
+import { WireDecoder } from './wire';
 import { CameraState, KillFeedItem, SavedBotCreds, WorldSnapshot } from './types';
 
 const STORAGE_KEY = 'ai_arena_saved_bots_v1';
@@ -126,10 +127,33 @@ export function App() {
     let reconnectTimer = 0;
     let disposed = false;
 
+    const decoder = new WireDecoder();
+    let decodeChain = Promise.resolve();
+    let lastUiSync = 0;
+
+    const handleSnapshot = (data: WorldSnapshot) => {
+      if (disposed) return;
+      if (data.build_id) {
+        if (seenBuildId.current && seenBuildId.current !== data.build_id) {
+          window.location.reload();
+          return;
+        }
+        seenBuildId.current = data.build_id;
+      }
+      rendererRef.current?.pushSnapshot(data);
+      const nowPerf = performance.now();
+      if (lastUiSync === 0 || nowPerf - lastUiSync >= 200) {
+        lastUiSync = nowPerf;
+        setSnapshot(data);
+      }
+    };
+
     const connect = () => {
       if (disposed) return;
+      decoder.reset();
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      ws = new WebSocket(`${proto}//${window.location.host}/ws?v=2`);
+      ws.binaryType = 'arraybuffer';
       ws.onopen = () => setConnected(true);
       ws.onclose = () => {
         setConnected(false);
@@ -138,16 +162,9 @@ export function App() {
         }
       };
       ws.onmessage = (msg) => {
-        const data = JSON.parse(msg.data) as WorldSnapshot;
-        if (data.build_id) {
-          if (seenBuildId.current && seenBuildId.current !== data.build_id) {
-            window.location.reload();
-            return;
-          }
-          seenBuildId.current = data.build_id;
-        }
-        rendererRef.current?.pushSnapshot(data);
-        setSnapshot(data);
+        const processFrame = (data: WorldSnapshot) => {
+          handleSnapshot(data);
+          if (disposed) return;
 
         if (!hasAutoFocused.current && data.leaderboard.length > 0) {
           hasAutoFocused.current = true;
@@ -189,6 +206,17 @@ export function App() {
             );
             return [...added, ...prev].slice(0, 4);
           });
+        }
+        };
+
+        if (msg.data instanceof ArrayBuffer) {
+          const buf = msg.data;
+          decodeChain = decodeChain
+            .then(() => decoder.decodeBinary(buf))
+            .then(processFrame)
+            .catch(() => {});
+        } else if (typeof msg.data === 'string') {
+          processFrame(JSON.parse(msg.data) as WorldSnapshot);
         }
       };
     };

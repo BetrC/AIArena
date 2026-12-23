@@ -798,17 +798,25 @@ export class ArenaRenderer {
 
     const snap = this.snapshot;
     if (snap) {
-      const extrap = Math.min(0.06, (now - this.lastSnapshotTime) / 1000);
+      const extrap = Math.min(0.115, (now - this.lastSnapshotTime) / 1000);
+      const posAlpha = 1 - Math.exp(-dt * 18);
+      const rAlpha = 1 - Math.exp(-dt * 14);
+      const aimAlpha = 1 - Math.exp(-dt * 20);
       for (const bot of snap.bots) {
         const fx = this.botFx.get(bot.id);
         if (!fx) continue;
         const predX = bot.x + bot.vx * extrap;
         const predY = bot.y + bot.vy * extrap;
-        const lerp = Math.min(1, dt * 22);
-        fx.renderX += (predX - fx.renderX) * lerp;
-        fx.renderY += (predY - fx.renderY) * lerp;
-        fx.renderR += (bot.r - fx.renderR) * Math.min(1, dt * 14);
-        fx.renderAim = lerpAngle(fx.renderAim, bot.aim, Math.min(1, dt * 24));
+        const jumpSq = (predX - fx.renderX) ** 2 + (predY - fx.renderY) ** 2;
+        if (jumpSq > 400 * 400) {
+          fx.renderX = predX;
+          fx.renderY = predY;
+        } else {
+          fx.renderX += (predX - fx.renderX) * posAlpha;
+          fx.renderY += (predY - fx.renderY) * posAlpha;
+        }
+        fx.renderR += (bot.r - fx.renderR) * rAlpha;
+        fx.renderAim = lerpAngle(fx.renderAim, bot.aim, aimAlpha);
         fx.hitFlash = Math.max(0, fx.hitFlash - dt);
         fx.eatPulse = Math.max(0, fx.eatPulse - dt * 3.4);
         fx.recoil = Math.max(0, fx.recoil - dt * 32);
@@ -1594,7 +1602,7 @@ export class ArenaRenderer {
   }
 
   private drawBullets(ctx: CanvasRenderingContext2D, snap: WorldSnapshot, now: number): void {
-    const extrap = Math.min(0.055, (now - this.lastSnapshotTime) / 1000);
+    const extrap = Math.min(0.115, (now - this.lastSnapshotTime) / 1000);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const b of snap.bullets) {
