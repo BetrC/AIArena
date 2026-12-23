@@ -3,7 +3,7 @@ mod house_bots;
 mod protocol;
 mod sandbox;
 mod storage;
-mod wire_v3;
+mod wire_v4;
 mod world;
 
 use std::fs;
@@ -140,7 +140,7 @@ async fn main() {
                 save_live_state_atomic(&sim_live_path, &live_state);
             }
             broadcast_div += 1;
-            if broadcast_div < 2 {
+            if broadcast_div < 3 {
                 pending_events.append(&mut snapshot.events);
                 continue;
             }
@@ -226,9 +226,33 @@ async fn ws_handler(
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
     match query.v {
-        Some(3) => ws.on_upgrade(move |socket| handle_socket_v3(socket, state)),
+        Some(4) => ws.on_upgrade(move |socket| handle_socket_v4(socket, state)),
+        Some(3) => ws.on_upgrade(move |socket| handle_socket_v4_reload(socket)),
         Some(2) => ws.on_upgrade(move |socket| handle_socket_v2_reload(socket)),
         _ => ws.on_upgrade(move |socket| handle_socket_legacy(socket)),
+    }
+}
+
+async fn handle_socket_v4_reload(mut socket: WebSocket) {
+    let mut buf = Vec::with_capacity(64);
+    buf.push(0xA3u8);
+    buf.push(1u8); // is_keyframe
+    buf.extend_from_slice(&0u32.to_le_bytes()); // tick
+    buf.extend_from_slice(&0u16.to_le_bytes()); // player_count
+    buf.extend_from_slice(&0u16.to_le_bytes()); // viewer_count
+    let bid = world::ARENA_BUILD_ID.as_bytes();
+    buf.push(bid.len() as u8);
+    buf.extend_from_slice(bid);
+    buf.extend_from_slice(&6400.0f32.to_le_bytes());
+    buf.extend_from_slice(&920.0f32.to_le_bytes());
+    buf.push(0); // pillars
+    buf.push(0); // nebulae
+    buf.extend_from_slice(&[0u8; 14]); // meta, in_bots, off_bots, bullets, oa, or, wp, vx
+    let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+    if enc.write_all(&buf).is_ok() {
+        if let Ok(bytes) = enc.finish() {
+            let _ = socket.send(Message::Binary(bytes.into())).await;
+        }
     }
 }
 
@@ -253,9 +277,9 @@ async fn handle_socket_v2_reload(mut socket: WebSocket) {
     }
 }
 
-async fn handle_socket_v3(mut socket: WebSocket, state: Arc<AppState>) {
+async fn handle_socket_v4(mut socket: WebSocket, state: Arc<AppState>) {
     let mut rx = state.snapshot_tx.subscribe();
-    let mut wire = wire_v3::ClientWireV3::new();
+    let mut wire = wire_v4::ClientWireV4::new();
 
     let initial_snap = state.latest_snapshot.lock().unwrap().clone();
     if let Some(snap) = initial_snap {
@@ -289,7 +313,7 @@ async fn handle_socket_v3(mut socket: WebSocket, state: Arc<AppState>) {
                         if let Ok(msg) = serde_json::from_str::<ClientViewportMsg>(&text) {
                             let [x0, y0, x1, y1] = msg.v;
                             if x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite() && x1 >= x0 && y1 >= y0 {
-                                wire.viewport = wire_v3::Viewport {
+                                wire.viewport = wire_v4::Viewport {
                                     min_x: x0.clamp(0.0, 6400.0),
                                     min_y: y0.clamp(0.0, 6400.0),
                                     max_x: x1.clamp(0.0, 6400.0),

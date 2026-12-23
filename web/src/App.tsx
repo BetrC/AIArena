@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Crown,
+  Map as MapIcon,
   Crosshair,
   History,
   Plus,
@@ -15,7 +18,7 @@ import { BotDrawer } from './components/BotDrawer';
 import { ChangelogModal, LATEST_CHANGELOG_VERSION } from './components/ChangelogModal';
 import { Minimap } from './components/Minimap';
 import { ArenaRenderer, MinimapPulse } from './renderer';
-import { WireV3Decoder } from './wire_v3';
+import { WireV4Decoder } from './wire_v4';
 import { CameraState, KillFeedItem, SavedBotCreds, WorldSnapshot } from './types';
 
 const STORAGE_KEY = 'ai_arena_saved_bots_v1';
@@ -66,6 +69,26 @@ export function App() {
   const [snapshot, setSnapshot] = useState<WorldSnapshot | null>(null);
   const [connected, setConnected] = useState(false);
   const [bwKbs, setBwKbs] = useState<number>(0);
+  const isCompactScreen = () =>
+    typeof window !== 'undefined' && (window.innerWidth < 768 || window.innerHeight < 560);
+  const [compactUi, setCompactUi] = useState<boolean>(isCompactScreen);
+  const [leaderboardOpen, setLeaderboardOpen] = useState<boolean>(() => !isCompactScreen());
+  const [minimapOpen, setMinimapOpen] = useState<boolean>(() => !isCompactScreen());
+
+  useEffect(() => {
+    const onResize = () => {
+      const compact = isCompactScreen();
+      setCompactUi((prev) => {
+        if (prev !== compact) {
+          setLeaderboardOpen(!compact);
+          setMinimapOpen(!compact);
+        }
+        return compact;
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const [followBotId, setFollowBotId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
@@ -110,8 +133,8 @@ export function App() {
           const last = lastViewportSentRef.current;
           if (now - last.t >= 150) {
             const zoom = Math.max(0.12, cam.zoom);
-            const halfW = (window.innerWidth * 0.5) / zoom + 450;
-            const halfH = (window.innerHeight * 0.5) / zoom + 450;
+            const halfW = (window.innerWidth * 0.5) / zoom + 400;
+            const halfH = (window.innerHeight * 0.5) / zoom + 400;
             const rect: [number, number, number, number] = [
               Math.max(0, Math.round(cam.x - halfW)),
               Math.max(0, Math.round(cam.y - halfH)),
@@ -158,7 +181,7 @@ export function App() {
     let reconnectTimer = 0;
     let disposed = false;
 
-    const decoder = new WireV3Decoder();
+    const decoder = new WireV4Decoder();
     let decodeChain = Promise.resolve();
     let lastUiSync = 0;
     let bwBytes = 0;
@@ -185,7 +208,7 @@ export function App() {
       if (disposed) return;
       decoder.reset();
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${window.location.host}/ws?v=3`);
+      ws = new WebSocket(`${proto}//${window.location.host}/ws?v=4`);
       ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
       ws.onopen = () => {
@@ -419,24 +442,24 @@ export function App() {
     <div className="relative w-full h-full overflow-hidden bg-[#040714]">
       <canvas ref={canvasRef} className="block w-full h-full cursor-grab active:cursor-grabbing" />
 
-      {/* Top-Left: Brand Status + Live KDA Leaderboard */}
-      <div className="fixed top-4 left-4 z-20 flex flex-col gap-2.5 w-[388px] max-w-[calc(100vw-2rem)]">
-        <div className="inline-flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-950/78 backdrop-blur-md border border-sky-400/25 shadow-[0_0_25px_rgba(0,240,255,0.14)]">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-cyan-400" />
-            <span className="font-extrabold tracking-wider text-sm bg-gradient-to-r from-cyan-300 via-sky-200 to-fuchsia-300 bg-clip-text text-transparent">
+      {/* Top-Left: Brand Status + Collapsible Live KDA Leaderboard */}
+      <div className="fixed top-2 left-2 md:top-4 md:left-4 z-20 flex flex-col gap-1.5 md:gap-2.5 w-[calc(100vw-1rem)] md:w-[388px] max-w-[420px]">
+        <div className="inline-flex items-center justify-between gap-2 px-3 py-1.5 md:px-3.5 md:py-2.5 rounded-xl md:rounded-2xl bg-slate-950/82 backdrop-blur-md border border-sky-400/25 shadow-[0_0_25px_rgba(0,240,255,0.14)]">
+          <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+            <Sparkles className="w-3.5 h-3.5 md:w-4 md:h-4 text-cyan-400 shrink-0" />
+            <span className="font-extrabold tracking-wider text-xs md:text-sm whitespace-nowrap bg-gradient-to-r from-cyan-300 via-sky-200 to-fuchsia-300 bg-clip-text text-transparent">
               AI ARENA
             </span>
           </div>
           <div className="flex items-center gap-1.5 text-[11px] text-slate-300 whitespace-nowrap">
             <span className="flex items-center gap-1">
-              <Radio className={`w-3 h-3 ${connected ? 'text-emerald-400 animate-pulse' : 'text-rose-400'}`} />
-              {connected ? '24H 激战' : '重连中'}
+              <Radio className={`w-3 h-3 shrink-0 ${connected ? 'text-emerald-400 animate-pulse' : 'text-rose-400'}`} />
+              <span className="hidden sm:inline">{connected ? '24H 激战' : '重连中'}</span>
             </span>
             {snapshot && (
               <>
                 <span className="text-slate-400">
-                  · 玩家 <b className="text-amber-300">{snapshot.player_count}</b>
+                  <span className="hidden sm:inline">· </span>玩家 <b className="text-amber-300">{snapshot.player_count}</b>
                 </span>
                 {typeof snapshot.viewer_count === 'number' && (
                   <span className="text-slate-400" title="当前在线客户端数量">
@@ -453,33 +476,53 @@ export function App() {
           </div>
         </div>
 
-        <div className="rounded-2xl bg-slate-950/76 backdrop-blur-md border border-sky-400/25 shadow-[0_0_30px_rgba(0,240,255,0.12)] overflow-hidden">
-          <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-800/80">
-            <div className="flex items-center gap-1.5">
-              <Crown className="w-4 h-4 text-amber-300" />
-              <span className="text-xs font-bold tracking-wider text-slate-100 uppercase">
-                实时霸主榜 · LIVE
+        <div className="rounded-xl md:rounded-2xl bg-slate-950/78 backdrop-blur-md border border-sky-400/25 shadow-[0_0_30px_rgba(0,240,255,0.12)] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setLeaderboardOpen((v) => !v)}
+            className="w-full flex items-center justify-between px-3 py-1.5 md:px-3.5 md:py-2.5 border-b border-slate-800/80 hover:bg-slate-900/50 transition cursor-pointer"
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Crown className="w-3.5 h-3.5 md:w-4 md:h-4 text-amber-300 shrink-0" />
+              <span className="text-xs font-bold tracking-wider text-slate-100 uppercase whitespace-nowrap">
+                实时霸主榜
               </span>
+              {!leaderboardOpen && topTenBots[0] && (
+                <span className="text-[11px] text-slate-300 truncate ml-1">
+                  #1 <b className="text-cyan-300">{topTenBots[0].name}</b> ({Math.round(topTenBots[0].energy)})
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400 pr-0.5">
-              <span className="w-14 text-right">K/D/A</span>
-              <span className="w-12 text-right">耗时</span>
-              <span className="w-10 text-right">能量</span>
+            <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400 shrink-0">
+              {leaderboardOpen && (
+                <>
+                  <span className="w-14 text-right">K/D/A</span>
+                  <span className="w-12 text-right">耗时</span>
+                  <span className="w-10 text-right">能量</span>
+                </>
+              )}
+              {leaderboardOpen ? (
+                <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              )}
             </div>
-          </div>
-          <div className="p-1.5 space-y-0.5">
-            {topTenBots.map((entry, idx) => renderLeaderboardRow(entry, idx + 1))}
-            {myExtraRankedBots.length > 0 && (
-              <>
-                <div className="flex items-center gap-2 px-2 py-1 text-[10px] text-amber-300/75 select-none">
-                  <span className="flex-1 border-t border-dashed border-amber-400/35" />
-                  <span>我的排名</span>
-                  <span className="flex-1 border-t border-dashed border-amber-400/35" />
-                </div>
-                {myExtraRankedBots.map(({ entry, rank }) => renderLeaderboardRow(entry, rank))}
-              </>
-            )}
-          </div>
+          </button>
+          {leaderboardOpen && (
+            <div className="p-1.5 space-y-0.5 max-h-[42vh] md:max-h-none overflow-y-auto">
+              {topTenBots.map((entry, idx) => renderLeaderboardRow(entry, idx + 1))}
+              {myExtraRankedBots.length > 0 && (
+                <>
+                  <div className="flex items-center gap-2 px-2 py-1 text-[10px] text-amber-300/75 select-none">
+                    <span className="flex-1 border-t border-dashed border-amber-400/35" />
+                    <span>我的排名</span>
+                    <span className="flex-1 border-t border-dashed border-amber-400/35" />
+                  </div>
+                  {myExtraRankedBots.map(({ entry, rank }) => renderLeaderboardRow(entry, rank))}
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -490,48 +533,60 @@ export function App() {
             audioRef.current.unlock();
             rendererRef.current?.focusWorldPoint(snapshot.airdrop!.x, snapshot.airdrop!.y);
           }}
-          className="fixed top-4 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-full bg-amber-500/20 hover:bg-amber-500/30 backdrop-blur-md border border-amber-300/60 shadow-[0_0_24px_rgba(250,204,21,0.35)] text-xs font-bold text-amber-200 flex items-center gap-2 transition cursor-pointer"
+          className={`fixed ${
+            compactUi ? 'top-[86px]' : 'top-4'
+          } left-1/2 -translate-x-1/2 z-20 max-w-[calc(100vw-1rem)] px-3 py-1.5 md:px-4 md:py-2 rounded-full bg-amber-500/20 hover:bg-amber-500/30 backdrop-blur-md border border-amber-300/60 shadow-[0_0_24px_rgba(250,204,21,0.35)] text-[11px] md:text-xs font-bold text-amber-200 flex items-center gap-1.5 md:gap-2 whitespace-nowrap truncate transition cursor-pointer`}
         >
-          <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" />
-          {snapshot.airdrop.state === 1
-            ? `星核空投预警 · ${snapshot.airdrop.timer.toFixed(1)}s 后降落（点击直飞）`
-            : `星核宝箱已落地 · 剩余耐久 ${Math.ceil(snapshot.airdrop.hp)}（点击围观团战）`}
+          <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping shrink-0" />
+          <span className="truncate">
+            {snapshot.airdrop.state === 1
+              ? `星核空投 · ${snapshot.airdrop.timer.toFixed(1)}s 后降落（点击直飞）`
+              : `星核宝箱已落地 · 耐久 ${Math.ceil(snapshot.airdrop.hp)}（点击围观）`}
+          </span>
         </button>
       )}
 
-      {/* Top-Right: Live Kill Feed (auto-hides when right drawer opens) */}
-      {!drawerOpen && killFeed.length > 0 && (
-        <div className="fixed top-4 right-4 z-20 flex flex-col items-end gap-1.5 pointer-events-none max-w-sm">
-          {killFeed.map((item) => (
+      {/* Top-Right: Live Kill Feed (positioned below header on mobile, top-right on desktop) */}
+      {!drawerOpen && killFeed.length > 0 && !(compactUi && leaderboardOpen) && (
+        <div
+          className={`fixed ${
+            compactUi
+              ? snapshot?.airdrop
+                ? 'top-[122px] right-2'
+                : 'top-[86px] right-2'
+              : 'top-4 right-4'
+          } z-20 flex flex-col items-end gap-1 md:gap-1.5 pointer-events-none max-w-[calc(100vw-1rem)] md:max-w-sm`}
+        >
+          {(compactUi ? killFeed.slice(0, 2) : killFeed).map((item) => (
             <div
               key={item.id}
-              className="px-3 py-1.5 rounded-xl bg-slate-950/76 backdrop-blur-md border border-slate-800/90 text-xs flex items-center gap-1.5 shadow-lg"
+              className="px-2.5 py-1 md:px-3 md:py-1.5 rounded-lg md:rounded-xl bg-slate-950/76 backdrop-blur-md border border-slate-800/90 text-[11px] md:text-xs flex items-center gap-1 md:gap-1.5 shadow-lg max-w-full"
             >
-              <Skull className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-              <span className="font-semibold truncate max-w-[96px]" style={{ color: item.killerColor }}>
+              <Skull className="w-3 h-3 md:w-3.5 md:h-3.5 text-rose-400 shrink-0" />
+              <span className="font-semibold truncate max-w-[78px] md:max-w-[96px]" style={{ color: item.killerColor }}>
                 {item.killerName}
               </span>
               {item.assistCount > 0 && (
-                <span className="text-[10px] text-sky-300/90 font-mono">+{item.assistCount}助</span>
+                <span className="text-[10px] text-sky-300/90 font-mono shrink-0">+{item.assistCount}助</span>
               )}
-              <span className="text-slate-500">击碎</span>
-              <span className="font-semibold truncate max-w-[96px]" style={{ color: item.victimColor }}>
+              <span className="text-slate-500 shrink-0">击碎</span>
+              <span className="font-semibold truncate max-w-[78px] md:max-w-[96px]" style={{ color: item.victimColor }}>
                 {item.victimName}
               </span>
               {(item.victimStreak ?? 0) >= 3 && (
-                <span className="px-1.5 py-0.2 rounded bg-amber-400/20 border border-amber-300/50 text-amber-200 text-[10px] font-bold">
+                <span className="hidden sm:inline px-1.5 py-0.2 rounded bg-amber-400/20 border border-amber-300/50 text-amber-200 text-[10px] font-bold shrink-0">
                   终结{item.victimStreak}连杀
                 </span>
               )}
-              <span className="font-mono text-[11px] text-amber-300 ml-1">+{item.bounty}</span>
+              <span className="font-mono text-[10px] md:text-[11px] text-amber-300 ml-0.5 shrink-0">+{item.bounty}</span>
             </div>
           ))}
         </div>
       )}
 
-      {/* Bottom-Right Radar Minimap */}
-      {!drawerOpen && (
-        <div className="fixed bottom-4 right-4 z-20">
+      {/* Bottom-Right Radar Minimap (collapsible on mobile so it never covers bottom HUD) */}
+      {!drawerOpen && minimapOpen && (
+        <div className="fixed bottom-[108px] right-2 md:bottom-4 md:right-4 z-20">
           <Minimap
             snapshot={snapshot}
             camera={camera}
@@ -546,51 +601,55 @@ export function App() {
       )}
 
       {/* Bottom Center Spectate HUD + Main Deploy CTA */}
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2.5">
+      <div className="fixed bottom-2 md:bottom-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 md:gap-2.5 max-w-[calc(100vw-1rem)]">
         {followedBot && (
-          <div className="px-4 py-1.5 rounded-full bg-slate-950/84 backdrop-blur-md border border-cyan-400/35 text-xs flex items-center gap-3 shadow-lg">
-            <span className="flex items-center gap-1.5 font-semibold text-white">
+          <div className="px-3 py-1 md:px-4 md:py-1.5 rounded-full bg-slate-950/86 backdrop-blur-md border border-cyan-400/35 text-[11px] md:text-xs flex items-center gap-2 md:gap-3 shadow-lg whitespace-nowrap max-w-full overflow-x-auto">
+            <span className="flex items-center gap-1.5 font-semibold text-white shrink-0">
               <span
-                className="w-2.5 h-2.5 rounded-full"
+                className="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full shrink-0"
                 style={{ backgroundColor: followedBot.color, boxShadow: `0 0 8px ${followedBot.color}` }}
               />
-              {followedBot.name}
+              <span className="truncate max-w-[84px] md:max-w-[140px]">{followedBot.name}</span>
             </span>
-            <span className="text-cyan-300 font-mono font-bold">
-              能量 {Math.round(followedBot.energy)}
+            <span className="text-cyan-300 font-mono font-bold shrink-0">
+              <span className="hidden sm:inline">能量 </span>
+              {Math.round(followedBot.energy)}
             </span>
-            <span className="font-mono text-slate-300">
-              KDA <b className="text-emerald-300">{followedBot.kills}</b>/
+            <span className="font-mono text-slate-300 shrink-0">
+              <span className="hidden sm:inline">KDA </span>
+              <b className="text-emerald-300">{followedBot.kills}</b>/
               <b className="text-rose-300">{followedBot.deaths}</b>/
               <b className="text-sky-300">{followedBot.assists}</b>
             </span>
-            <span className={`font-mono ${usColorClass(followedBot.avg_us)}`}>
+            <span className={`hidden sm:inline font-mono shrink-0 ${usColorClass(followedBot.avg_us)}`}>
               {formatUs(followedBot.avg_us)}
             </span>
-            <span className="text-slate-400 font-mono">存活 {Math.floor(followedBot.alive_sec)}s</span>
+            <span className="hidden md:inline text-slate-400 font-mono shrink-0">
+              存活 {Math.floor(followedBot.alive_sec)}s
+            </span>
             <button
               onClick={() => focusBot(null)}
-              className="text-slate-400 hover:text-white underline text-[11px] cursor-pointer"
+              className="text-slate-400 hover:text-white underline text-[11px] cursor-pointer shrink-0"
             >
               自由视角
             </button>
           </div>
         )}
 
-        <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-slate-950/82 backdrop-blur-xl border border-sky-400/25 shadow-[0_0_35px_rgba(0,240,255,0.16)]">
+        <div className="flex items-center gap-1.5 md:gap-2 px-2 py-1.5 md:px-3 md:py-2 rounded-2xl bg-slate-950/84 backdrop-blur-xl border border-sky-400/25 shadow-[0_0_35px_rgba(0,240,255,0.16)] whitespace-nowrap">
           <button
             onClick={() => leaderId && focusBot(leaderId)}
-            className="px-3 py-2 rounded-xl text-xs font-semibold text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 flex items-center gap-1.5 transition cursor-pointer"
+            className="px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl text-[11px] md:text-xs font-semibold text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 flex items-center gap-1 md:gap-1.5 transition cursor-pointer shrink-0"
           >
-            <Crown className="w-3.5 h-3.5" /> 追榜一
+            <Crown className="w-3.5 h-3.5 shrink-0" /> 追榜一
           </button>
 
           {savedBots.length > 0 && (
             <button
               onClick={() => focusBot(savedBots[0].id)}
-              className="px-3 py-2 rounded-xl text-xs font-semibold text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 flex items-center gap-1.5 transition cursor-pointer"
+              className="px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl text-[11px] md:text-xs font-semibold text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 flex items-center gap-1 md:gap-1.5 transition cursor-pointer shrink-0"
             >
-              <Crosshair className="w-3.5 h-3.5" /> 找我的 AI
+              <Crosshair className="w-3.5 h-3.5 shrink-0" /> <span className="hidden sm:inline">找我的 AI</span><span className="sm:hidden">我的</span>
             </button>
           )}
 
@@ -599,15 +658,32 @@ export function App() {
               audioRef.current.unlock();
               setDrawerOpen(true);
             }}
-            className="px-5 py-2 rounded-xl text-xs font-extrabold text-slate-950 bg-gradient-to-r from-cyan-400 via-sky-300 to-teal-300 hover:from-cyan-300 hover:to-teal-200 shadow-[0_0_24px_rgba(34,211,238,0.45)] flex items-center gap-1.5 transition cursor-pointer"
+            className="px-3.5 py-1.5 md:px-5 md:py-2 rounded-xl text-[11px] md:text-xs font-extrabold text-slate-950 bg-gradient-to-r from-cyan-400 via-sky-300 to-teal-300 hover:from-cyan-300 hover:to-teal-200 shadow-[0_0_24px_rgba(34,211,238,0.45)] flex items-center gap-1 md:gap-1.5 transition cursor-pointer shrink-0"
           >
-            <Plus className="w-4 h-4" />
-            {savedBots.length > 0 ? `管理 / 投放 AI (${savedBots.length}/2)` : '投放我的 AI'}
+            <Plus className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+            <span className="hidden sm:inline">
+              {savedBots.length > 0 ? `管理 / 投放 AI (${savedBots.length}/2)` : '投放我的 AI'}
+            </span>
+            <span className="sm:hidden">
+              {savedBots.length > 0 ? `管理 AI (${savedBots.length}/2)` : '投放 AI'}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setMinimapOpen((v) => !v)}
+            className={`md:hidden p-1.5 rounded-xl border transition cursor-pointer shrink-0 ${
+              minimapOpen
+                ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-300'
+                : 'bg-slate-900/90 border-slate-700/80 text-slate-300'
+            }`}
+            title={minimapOpen ? '隐藏战场雷达' : '显示战场雷达'}
+          >
+            <MapIcon className="w-4 h-4" />
           </button>
 
           <button
             onClick={openChangelog}
-            className="relative p-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 transition cursor-pointer"
+            className="relative p-1.5 md:p-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 transition cursor-pointer shrink-0"
             title="查看战场更新日志"
           >
             <History className="w-4 h-4 text-sky-300" />
@@ -618,7 +694,7 @@ export function App() {
 
           <button
             onClick={toggleMute}
-            className="p-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 transition cursor-pointer"
+            className="p-1.5 md:p-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 transition cursor-pointer shrink-0"
             title={muted ? '开启战场音效' : '静音'}
           >
             {muted ? <VolumeX className="w-4 h-4 text-slate-500" /> : <Volume2 className="w-4 h-4 text-cyan-300" />}
