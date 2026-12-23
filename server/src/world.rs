@@ -24,7 +24,7 @@ const MIN_ACTIVE_BOTS: usize = 8;
 const NORMAL_ORB_TARGET: usize = 360;
 const CENTER_ORB_TARGET: usize = 90;
 const NORMAL_ORB_REGEN_SEC: f32 = 0.12;
-const CENTER_ORB_REGEN_SEC: f32 = 0.12;
+const CENTER_ORB_REGEN_SEC: f32 = 0.32;
 
 const START_ENERGY: f32 = 100.0;
 const FIRE_COST: f32 = 1.5;
@@ -3522,12 +3522,24 @@ impl ArenaWorld {
             spawned_center += 1;
             if center_count < center_target {
                 let (cx, cy) = (self.center_x, self.center_y);
-                for _ in 0..12 {
-                    let angle = rng.gen_range(0.0..std::f32::consts::TAU);
-                    let dist = rng.gen_range(0.0f32..1.0f32).sqrt() * (CENTER_ZONE_RADIUS - 30.0);
-                    let x = (cx + angle.cos() * dist).clamp(40.0, ARENA_SIZE - 40.0);
-                    let y = (cy + angle.sin() * dist).clamp(40.0, ARENA_SIZE - 40.0);
-                    if self.is_clear_of_bots(x, y, 50.0) {
+                let in_hotzone = rng.gen_bool(0.80);
+                for _ in 0..16 {
+                    let (x, y) = if in_hotzone {
+                        let angle = rng.gen_range(0.0..std::f32::consts::TAU);
+                        let dist = rng.gen_range(0.0f32..1.0f32).sqrt() * (CENTER_ZONE_RADIUS - 30.0);
+                        (
+                            (cx + angle.cos() * dist).clamp(95.0, ARENA_SIZE - 95.0),
+                            (cy + angle.sin() * dist).clamp(95.0, ARENA_SIZE - 95.0),
+                        )
+                    } else {
+                        let rx = rng.gen_range(95.0..(ARENA_SIZE - 95.0));
+                        let ry = rng.gen_range(95.0..(ARENA_SIZE - 95.0));
+                        if dist_sq(rx, ry, cx, cy) <= CENTER_ZONE_RADIUS * CENTER_ZONE_RADIUS {
+                            continue;
+                        }
+                        (rx, ry)
+                    };
+                    if self.is_clear_of_pillars(x, y, 22.0) && self.is_clear_of_bots(x, y, 50.0) {
                         let id = self.alloc_id();
                         self.orbs.push(EnergyOrb {
                             id,
