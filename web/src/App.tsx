@@ -133,8 +133,8 @@ export function App() {
           const last = lastViewportSentRef.current;
           if (now - last.t >= 150) {
             const zoom = Math.max(0.12, cam.zoom);
-            const halfW = (window.innerWidth * 0.5) / zoom + 400;
-            const halfH = (window.innerHeight * 0.5) / zoom + 400;
+            const halfW = (window.innerWidth * 0.5) / zoom + 140;
+            const halfH = (window.innerHeight * 0.5) / zoom + 140;
             const rect: [number, number, number, number] = [
               Math.max(0, Math.round(cam.x - halfW)),
               Math.max(0, Math.round(cam.y - halfH)),
@@ -440,7 +440,7 @@ export function App() {
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#040714]">
-      <canvas ref={canvasRef} className="block w-full h-full cursor-grab active:cursor-grabbing" />
+      <canvas ref={canvasRef} className="block w-full h-full cursor-grab active:cursor-grabbing touch-none select-none" />
 
       {/* Top-Left: Brand Status + Collapsible Live KDA Leaderboard */}
       <div className="fixed top-2 left-2 md:top-4 md:left-4 z-20 flex flex-col gap-1.5 md:gap-2.5 w-[calc(100vw-1rem)] md:w-[388px] max-w-[420px]">

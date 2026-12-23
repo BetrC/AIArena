@@ -150,8 +150,12 @@ export class WireV4Decoder {
         b.x += b.vx * elapsedSec;
         b.y += b.vy * elapsedSec;
       }
-      // Advance orbit angles locally
+      // Advance bots & orbit angles locally (supports deviation-triggered bot updates)
       for (const bot of this.botsBySid.values()) {
+        if (bot.vx !== 0 || bot.vy !== 0) {
+          bot.x = Math.max(0, Math.min(this.arenaSize, bot.x + bot.vx * elapsedSec));
+          bot.y = Math.max(0, Math.min(this.arenaSize, bot.y + bot.vy * elapsedSec));
+        }
         if (bot.orbit_slots > 0) {
           bot.orbit_angle = (bot.orbit_angle + elapsedSec * 2.4) % (Math.PI * 2);
         }
@@ -444,12 +448,15 @@ export class WireV4Decoder {
       this.orbsDirty = true;
     }
 
+    const removedOrbs: OrbSnapshot[] = [];
     const orCount = dv.getUint16(o, true);
     o += 2;
     if (orCount > 0) {
       for (let i = 0; i < orCount; i++) {
         const id = dv.getUint32(o, true);
         o += 4;
+        const prevOrb = this.orbsMap.get(id);
+        if (prevOrb) removedOrbs.push(prevOrb);
         this.orbsMap.delete(id);
       }
       this.orbsDirty = true;
@@ -763,6 +770,28 @@ export class WireV4Decoder {
     }
 
     const bots = Array.from(this.botsBySid.values());
+    if (removedOrbs.length > 0 && removedOrbs.length <= 24) {
+      for (const orb of removedOrbs) {
+        for (const bot of bots) {
+          if (bot.vx === 0 && bot.vy === 0) continue;
+          const dx = orb.x - bot.x;
+          const dy = orb.y - bot.y;
+          const lim = bot.r + 42;
+          if (dx * dx + dy * dy <= lim * lim) {
+            events.push({
+              kind: 'pickup',
+              x: orb.x,
+              y: orb.y,
+              value: orb.v,
+              bot_id: bot.id,
+              bot_x: bot.x,
+              bot_y: bot.y,
+            });
+            break;
+          }
+        }
+      }
+    }
     const bullets = Array.from(this.bulletsMap.values());
     const leaderboard: LeaderboardEntry[] = [...bots]
       .sort((a, b) => b.energy - a.energy || b.kills - a.kills || a.id.localeCompare(b.id))

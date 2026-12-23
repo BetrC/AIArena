@@ -47,9 +47,15 @@ struct BotMetaSig {
     version: u32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 struct SentBotCold {
     in_view: bool,
+    last_x: f32,
+    last_y: f32,
+    last_vx: f32,
+    last_vy: f32,
+    last_aim: f32,
+    last_tick: u32,
     energy10: u32,
     r4: u8,
     bflags: u8,
@@ -197,11 +203,17 @@ impl ClientWireV4 {
             let xg = (bot.x / 25.1).round().clamp(0.0, 255.0) as u8;
             let yg = (bot.y / 25.1).round().clamp(0.0, 255.0) as u8;
 
-            let in_view = vp.contains(bot.x, bot.y, 160.0);
+            let in_view = vp.contains(bot.x, bot.y, 60.0);
             let prev = self.sent_bots.get(&sid).copied();
 
             let next_cold = SentBotCold {
                 in_view,
+                last_x: bot.x,
+                last_y: bot.y,
+                last_vx: bot.vx,
+                last_vy: bot.vy,
+                last_aim: bot.aim,
+                last_tick: snap.t,
                 energy10,
                 r4,
                 bflags,
@@ -256,8 +268,31 @@ impl ClientWireV4 {
                         }
                     }
                 }
-                self.sent_bots.insert(sid, next_cold);
-                in_view_bots.push((bot, sid, mask, next_cold));
+                let mut need_send = true;
+                if mask == 0 {
+                    if let Some(p) = prev {
+                        if p.in_view {
+                            let elapsed_ticks = snap.t.wrapping_sub(p.last_tick) as f32;
+                            let dt = (elapsed_ticks / 20.0).min(0.6);
+                            let pred_x = p.last_x + p.last_vx * dt;
+                            let pred_y = p.last_y + p.last_vy * dt;
+                            let err_sq = (bot.x - pred_x).powi(2) + (bot.y - pred_y).powi(2);
+                            let dvx = (bot.vx - p.last_vx).abs();
+                            let dvy = (bot.vy - p.last_vy).abs();
+                            let mut daim = (bot.aim - p.last_aim).abs();
+                            if daim > std::f32::consts::PI {
+                                daim = std::f32::consts::TAU - daim;
+                            }
+                            if err_sq < 36.0 && dvx < 18.0 && dvy < 18.0 && daim < 0.14 && elapsed_ticks < 20.0 {
+                                need_send = false;
+                            }
+                        }
+                    }
+                }
+                if need_send {
+                    self.sent_bots.insert(sid, next_cold);
+                    in_view_bots.push((bot, sid, mask, next_cold));
+                }
             } else {
                 let mut updated = prev.unwrap_or(next_cold);
                 updated.in_view = false;
@@ -300,7 +335,7 @@ impl ClientWireV4 {
         for b in &snap.bullets {
             live_bullet_ids.insert(b.id);
             bullet_pos.insert(b.id, (b.x, b.y));
-            if !vp.contains(b.x, b.y, 140.0) {
+            if !vp.contains(b.x, b.y, 60.0) {
                 continue;
             }
             if let Some(sb) = self.sent_bullets.get_mut(&b.id) {
@@ -343,7 +378,7 @@ impl ClientWireV4 {
                 return false;
             }
             if let Some(&(bx, by)) = bullet_pos.get(id) {
-                if !vp.contains(bx, by, 380.0) {
+                if !vp.contains(bx, by, 220.0) {
                     bullet_despawns.push(*id);
                     return false;
                 }
@@ -357,7 +392,7 @@ impl ClientWireV4 {
         for o in &snap.orbs {
             live_orb_ids.insert(o.id);
             orb_pos.insert(o.id, (o.x, o.y));
-            if vp.contains(o.x, o.y, 60.0) && !self.sent_orbs.contains(&o.id) {
+            if vp.contains(o.x, o.y, 30.0) && !self.sent_orbs.contains(&o.id) {
                 self.sent_orbs.insert(o.id);
                 oa.push(o);
             }
@@ -369,7 +404,7 @@ impl ClientWireV4 {
                 return false;
             }
             if let Some(&(ox, oy)) = orb_pos.get(id) {
-                if !vp.contains(ox, oy, 360.0) {
+                if !vp.contains(ox, oy, 220.0) {
                     or.push(*id);
                     return false;
                 }
@@ -385,15 +420,14 @@ impl ClientWireV4 {
                 | ArenaEvent::AirdropBroken { .. }
                 | ArenaEvent::AirdropLanded { .. }
                 | ArenaEvent::Spawn { .. } => true,
+                ArenaEvent::Pickup { .. } | ArenaEvent::Hit { .. } => false,
                 ArenaEvent::Fire { x, y, .. }
                 | ArenaEvent::WeaponPickup { x, y, .. }
                 | ArenaEvent::Explosion { x, y, .. }
                 | ArenaEvent::EmpWave { x, y, .. }
                 | ArenaEvent::Bounce { x, y, .. }
                 | ArenaEvent::Dash { x, y, .. }
-                | ArenaEvent::Hit { x, y, .. }
-                | ArenaEvent::Clash { x, y }
-                | ArenaEvent::Pickup { x, y, .. } => vp.contains(*x, *y, 80.0),
+                | ArenaEvent::Clash { x, y } => vp.contains(*x, *y, 20.0),
                 ArenaEvent::SiphonBeam { sx, sy, tx, ty, .. } => {
                     vp.contains(*sx, *sy, 80.0) || vp.contains(*tx, *ty, 80.0)
                 }

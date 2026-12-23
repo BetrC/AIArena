@@ -167,6 +167,14 @@ export class ArenaRenderer {
   private isDragging = false;
   private dragStartX = 0;
   private dragStartY = 0;
+  private touchMode: 'none' | 'pan' | 'pinch' = 'none';
+  private touchMoved = false;
+  private lastTouchX = 0;
+  private lastTouchY = 0;
+  private pinchStartDist = 0;
+  private pinchStartZoom = 0.72;
+  private pinchMidX = 0;
+  private pinchMidY = 0;
   private dragMoved = false;
 
   private onCameraUpdate?: (cam: CameraState, pulses: MinimapPulse[]) => void;
@@ -225,6 +233,10 @@ export class ArenaRenderer {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('mouseup', this.handleMouseUp);
+    this.canvas.removeEventListener('touchstart', this.handleTouchStart);
+    this.canvas.removeEventListener('touchmove', this.handleTouchMove);
+    this.canvas.removeEventListener('touchend', this.handleTouchEnd);
+    this.canvas.removeEventListener('touchcancel', this.handleTouchEnd);
     window.removeEventListener('mousemove', this.handleMouseMove);
   }
 
@@ -741,7 +753,112 @@ export class ArenaRenderer {
       },
       { passive: false },
     );
+    this.canvas.addEventListener('touchstart', this.handleTouchStart, { passive: false });
+    this.canvas.addEventListener('touchmove', this.handleTouchMove, { passive: false });
+    this.canvas.addEventListener('touchend', this.handleTouchEnd, { passive: false });
+    this.canvas.addEventListener('touchcancel', this.handleTouchEnd, { passive: false });
   }
+
+  private handleTouchStart = (e: TouchEvent): void => {
+    e.preventDefault();
+    this.audio.unlock();
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      this.touchMode = 'pan';
+      this.touchMoved = false;
+      this.lastTouchX = t.clientX;
+      this.lastTouchY = t.clientY;
+    } else if (e.touches.length >= 2) {
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      this.touchMode = 'pinch';
+      this.touchMoved = true;
+      this.pinchStartDist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+      this.pinchStartZoom = this.targetZoom;
+      this.pinchMidX = (t0.clientX + t1.clientX) * 0.5;
+      this.pinchMidY = (t0.clientY + t1.clientY) * 0.5;
+    }
+  };
+
+  private handleTouchMove = (e: TouchEvent): void => {
+    e.preventDefault();
+    const size = this.snapshot?.arena_size ?? 6400;
+    if (e.touches.length === 1 && this.touchMode === 'pan') {
+      const t = e.touches[0];
+      const dx = t.clientX - this.lastTouchX;
+      const dy = t.clientY - this.lastTouchY;
+      if (Math.hypot(dx, dy) > 5) {
+        this.touchMoved = true;
+        if (this.followBotId) {
+          this.followBotId = null;
+          this.onFollowBroken?.();
+        }
+      }
+      this.camX = Math.max(0, Math.min(size, this.camX - dx / this.camZoom));
+      this.camY = Math.max(0, Math.min(size, this.camY - dy / this.camZoom));
+      this.lastTouchX = t.clientX;
+      this.lastTouchY = t.clientY;
+    } else if (e.touches.length >= 2) {
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const dist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+      const midX = (t0.clientX + t1.clientX) * 0.5;
+      const midY = (t0.clientY + t1.clientY) * 0.5;
+      if (this.touchMode !== 'pinch') {
+        this.touchMode = 'pinch';
+        this.touchMoved = true;
+        this.pinchStartDist = dist;
+        this.pinchStartZoom = this.targetZoom;
+        this.pinchMidX = midX;
+        this.pinchMidY = midY;
+        return;
+      }
+      const nextZoom = Math.max(0.14, Math.min(1.75, this.pinchStartZoom * (dist / this.pinchStartDist)));
+      const dx = midX - this.pinchMidX;
+      const dy = midY - this.pinchMidY;
+      if (Math.hypot(dx, dy) > 4 && this.followBotId) {
+        this.followBotId = null;
+        this.onFollowBroken?.();
+      }
+      this.targetZoom = nextZoom;
+      this.camZoom = nextZoom;
+      this.camX = Math.max(0, Math.min(size, this.camX - dx / this.camZoom));
+      this.camY = Math.max(0, Math.min(size, this.camY - dy / this.camZoom));
+      this.pinchMidX = midX;
+      this.pinchMidY = midY;
+    }
+  };
+
+  private handleTouchEnd = (e: TouchEvent): void => {
+    e.preventDefault();
+    if (e.touches.length === 1) {
+      // Smoothly transition from 2-finger pinch back to 1-finger pan without jumping
+      const t = e.touches[0];
+      this.touchMode = 'pan';
+      this.touchMoved = true;
+      this.lastTouchX = t.clientX;
+      this.lastTouchY = t.clientY;
+      return;
+    }
+    if (e.touches.length === 0) {
+      if (this.touchMode === 'pan' && !this.touchMoved && this.snapshot && e.changedTouches.length > 0) {
+        const t = e.changedTouches[0];
+        const worldX = this.camX + (t.clientX - window.innerWidth * 0.5) / this.camZoom;
+        const worldY = this.camY + (t.clientY - window.innerHeight * 0.5) / this.camZoom;
+        for (const bot of this.snapshot.bots) {
+          const fx = this.botFx.get(bot.id);
+          const bx = fx ? fx.renderX : bot.x;
+          const by = fx ? fx.renderY : bot.y;
+          if (Math.hypot(worldX - bx, worldY - by) <= bot.r + 28) {
+            this.setFollowBot(bot.id);
+            this.onBotClicked?.(bot.id);
+            break;
+          }
+        }
+      }
+      this.touchMode = 'none';
+    }
+  };
 
   private handleMouseMove = (e: MouseEvent): void => {
     if (!this.isDragging) return;
@@ -798,7 +915,7 @@ export class ArenaRenderer {
 
     const snap = this.snapshot;
     if (snap) {
-      const extrap = Math.min(0.165, (now - this.lastSnapshotTime) / 1000);
+      const extrap = Math.min(0.215, (now - this.lastSnapshotTime) / 1000);
       const posAlpha = 1 - Math.exp(-dt * 18);
       const rAlpha = 1 - Math.exp(-dt * 14);
       const aimAlpha = 1 - Math.exp(-dt * 20);
@@ -1602,7 +1719,7 @@ export class ArenaRenderer {
   }
 
   private drawBullets(ctx: CanvasRenderingContext2D, snap: WorldSnapshot, now: number): void {
-    const extrap = Math.min(0.165, (now - this.lastSnapshotTime) / 1000);
+    const extrap = Math.min(0.215, (now - this.lastSnapshotTime) / 1000);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const b of snap.bullets) {
