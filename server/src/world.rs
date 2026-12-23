@@ -18,7 +18,7 @@ use crate::protocol::{
 use crate::sandbox::WasmBotInstance;
 use crate::storage::unix_now;
 
-pub const ARENA_BUILD_ID: &str = "v4.7-smooth-6hz";
+pub const ARENA_BUILD_ID: &str = "v4.8-smooth-10hz";
 
 const MIN_ACTIVE_BOTS: usize = 8;
 const NORMAL_ORB_TARGET: usize = 360;

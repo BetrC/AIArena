@@ -140,7 +140,7 @@ async fn main() {
                 save_live_state_atomic(&sim_live_path, &live_state);
             }
             broadcast_div += 1;
-            if broadcast_div < 3 {
+            if broadcast_div < 2 {
                 pending_events.append(&mut snapshot.events);
                 continue;
             }

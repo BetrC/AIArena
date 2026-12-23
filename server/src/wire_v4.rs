@@ -50,12 +50,6 @@ struct BotMetaSig {
 #[derive(Clone, Copy)]
 struct SentBotCold {
     in_view: bool,
-    last_x: f32,
-    last_y: f32,
-    last_vx: f32,
-    last_vy: f32,
-    last_aim: f32,
-    last_tick: u32,
     energy10: u32,
     r4: u8,
     bflags: u8,
@@ -138,8 +132,8 @@ impl ClientWireV4 {
     pub fn encode(&mut self, snap: &WorldSnapshot, viewer_count: u16) -> Option<Vec<u8>> {
         let is_keyframe = !self.sent_keyframe;
         self.sent_keyframe = true;
-        let do_minimap_sync = is_keyframe || (self.frame_seq % 3 == 0);
-        let do_off_stats_sync = is_keyframe || (self.frame_seq % 7 == 0);
+        let do_minimap_sync = is_keyframe || (self.frame_seq % 5 == 0);
+        let do_off_stats_sync = is_keyframe || (self.frame_seq % 10 == 0);
         self.frame_seq = self.frame_seq.wrapping_add(1);
 
         let vp = self.viewport;
@@ -208,12 +202,6 @@ impl ClientWireV4 {
 
             let next_cold = SentBotCold {
                 in_view,
-                last_x: bot.x,
-                last_y: bot.y,
-                last_vx: bot.vx,
-                last_vy: bot.vy,
-                last_aim: bot.aim,
-                last_tick: snap.t,
                 energy10,
                 r4,
                 bflags,
@@ -343,7 +331,7 @@ impl ClientWireV4 {
                         vy: b.vy,
                         bounced: b.bounced,
                         last_tick: snap.t,
-                    },
+                            },
                 );
                 bullet_spawns.push((b, owner_sid));
             }
