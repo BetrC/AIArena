@@ -1750,6 +1750,7 @@ impl ArenaWorld {
         let mut kill_credits: Vec<(String, f32, f32)> = Vec::new();
         let mut assist_credits: Vec<String> = Vec::new();
         let mut dropped_orbs: Vec<(f32, f32, f32)> = Vec::new();
+        let mut dropped_weapons: Vec<(f32, f32, u8)> = Vec::new();
         let mut siphon_heals: Vec<(String, f32, f32, f32)> = Vec::new();
 
         for (owner_id, ex, ey, emp_r, dmg) in emp_blasts {
@@ -1790,6 +1791,7 @@ impl ArenaWorld {
                         &mut kill_credits,
                         &mut assist_credits,
                         &mut dropped_orbs,
+                        &mut dropped_weapons,
                     );
                 }
             }
@@ -1834,6 +1836,7 @@ impl ArenaWorld {
                         &mut kill_credits,
                         &mut assist_credits,
                         &mut dropped_orbs,
+                        &mut dropped_weapons,
                     );
                 }
             }
@@ -2299,6 +2302,7 @@ impl ArenaWorld {
                     &mut kill_credits,
                     &mut assist_credits,
                     &mut dropped_orbs,
+                    &mut dropped_weapons,
                 );
 
                 if bullet.siphon_ratio > 0.0 {
@@ -2402,6 +2406,7 @@ impl ArenaWorld {
                     &mut kill_credits,
                     &mut assist_credits,
                     &mut dropped_orbs,
+                    &mut dropped_weapons,
                 );
             }
             if points.len() >= 2 {
@@ -2467,6 +2472,7 @@ impl ArenaWorld {
                         &mut kill_credits,
                         &mut assist_credits,
                         &mut dropped_orbs,
+                        &mut dropped_weapons,
                     );
                 }
             }
@@ -2527,6 +2533,7 @@ impl ArenaWorld {
                             &mut kill_credits,
                             &mut assist_credits,
                             &mut dropped_orbs,
+                            &mut dropped_weapons,
                         );
                     }
                 }
@@ -2633,6 +2640,18 @@ impl ArenaWorld {
             }
         }
 
+        for (wx, wy, weapon) in dropped_weapons {
+            if self.weapon_pickups.len() < MAX_GROUND_WEAPONS + 8 {
+                let id = self.alloc_id();
+                self.weapon_pickups.push(WeaponPickup {
+                    id,
+                    x: wx.clamp(80.0, ARENA_SIZE - 80.0),
+                    y: wy.clamp(80.0, ARENA_SIZE - 80.0),
+                    weapon,
+                    ttl: WEAPON_PICKUP_TTL,
+                });
+            }
+        }
         for (kx, ky, total_bounty) in dropped_orbs {
             self.spawn_loot_burst(kx, ky, total_bounty);
         }
@@ -3382,6 +3401,7 @@ fn apply_bot_damage(
     kill_credits: &mut Vec<(String, f32, f32)>,
     assist_credits: &mut Vec<String>,
     dropped_orbs: &mut Vec<(f32, f32, f32)>,
+    dropped_weapons: &mut Vec<(f32, f32, u8)>,
 ) {
     bot.energy -= damage;
     bot.reveal_timer = bot.reveal_timer.max(0.8);
@@ -3401,6 +3421,9 @@ fn apply_bot_damage(
         bot.kill_streak = 0;
         bot.combat_grace = 0.0;
         bot.charge = 0.0;
+        if bot.weapon != WEAPON_PULSE && bot.weapon_ammo > 0 {
+            dropped_weapons.push((bot.x, bot.y, bot.weapon));
+        }
         bot.weapon = WEAPON_PULSE;
         bot.weapon_ammo = 0;
         bot.weapon_ttl = 0.0;
@@ -3660,6 +3683,46 @@ mod tests {
     }
 
 
+
+
+    #[test]
+    fn killing_enemy_with_special_weapon_drops_weapon_pickup() {
+        let mut world = ArenaWorld::new();
+        world.weapon_pickups.clear();
+        world.bots[0].alive = true;
+        world.bots[0].shield = 0.0;
+        world.bots[0].x = 2200.0;
+        world.bots[0].y = 2200.0;
+        world.bots[0].energy = 15.0;
+        world.bots[0].weapon = WEAPON_MORTAR;
+        world.bots[0].weapon_ammo = 3;
+        world.bots[0].weapon_ttl = 10.0;
+
+        let mut b = make_bullet(
+            "killer-test",
+            2180.0,
+            2200.0,
+            600.0,
+            0.0,
+            1.0,
+            8.0,
+            40.0,
+            0.0,
+            WEAPON_PULSE,
+            false,
+            "#38bdf8",
+        );
+        b.id = world.alloc_id();
+        world.bullets.push(b);
+
+        let snap = world.step();
+        let dropped = snap
+            .weapon_pickups
+            .iter()
+            .find(|wp| wp.weapon == WEAPON_MORTAR)
+            .expect("killed bot holding WEAPON_MORTAR should drop a WEAPON_MORTAR pickup");
+        assert!((dropped.x - 2200.0).abs() < 40.0 && (dropped.y - 2200.0).abs() < 40.0);
+    }
 
     #[test]
     fn ricochet_bounces_off_enemy_bot_and_survives() {
