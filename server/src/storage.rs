@@ -31,6 +31,7 @@ pub struct StoredBotRecord {
 
 pub struct BotStorage {
     conn: Connection,
+    data_dir: PathBuf,
     wasm_dir: PathBuf,
 }
 
@@ -52,6 +53,13 @@ impl BotStorage {
                 version INTEGER NOT NULL,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS daily_leaderboard_history (
+                season_date TEXT PRIMARY KEY,
+                day_index INTEGER NOT NULL,
+                settled_at INTEGER NOT NULL,
+                player_count INTEGER NOT NULL,
+                top10_json TEXT NOT NULL
             );",
         )
         .map_err(|err| format!("初始化数据表失败: {err}"))?;
@@ -60,7 +68,7 @@ impl BotStorage {
             [],
         );
 
-        Ok(Self { conn, wasm_dir })
+        Ok(Self { conn, data_dir: data_dir.to_path_buf(), wasm_dir })
     }
 
     pub fn insert_bot(&self, record: &StoredBotRecord, wasm_bytes: &[u8]) -> Result<(), String> {
@@ -241,6 +249,83 @@ impl BotStorage {
 
     pub fn read_wasm(&self, id: &str) -> Result<Vec<u8>, String> {
         fs::read(self.wasm_path(id)).map_err(|err| format!("读取 .wasm 失败: {err}"))
+    }
+
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    pub fn reopen_connection(&mut self) -> Result<(), String> {
+        let db_path = self.data_dir.join("arena.db");
+        let conn = Connection::open(db_path).map_err(|err| format!("重新打开数据库失败: {err}"))?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS daily_leaderboard_history (
+                season_date TEXT PRIMARY KEY,
+                day_index INTEGER NOT NULL,
+                settled_at INTEGER NOT NULL,
+                player_count INTEGER NOT NULL,
+                top10_json TEXT NOT NULL
+            );",
+        )
+        .map_err(|err| format!("初始化历史表失败: {err}"))?;
+        self.conn = conn;
+        Ok(())
+    }
+
+    pub fn save_daily_history(
+        &self,
+        season_date: &str,
+        day_index: i64,
+        settled_at: u64,
+        player_count: usize,
+        top10: &[crate::protocol::LeaderboardEntry],
+    ) -> Result<(), String> {
+        let top10_json = serde_json::to_string(top10)
+            .map_err(|e| format!("序列化历史前十名失败: {e}"))?;
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO daily_leaderboard_history (season_date, day_index, settled_at, player_count, top10_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![season_date, day_index, settled_at, player_count as i64, top10_json],
+            )
+            .map_err(|e| format!("写入每日历史榜失败: {e}"))?;
+        let cutoff = day_index - crate::archive::ARCHIVE_RETENTION_DAYS;
+        let _ = self.conn.execute(
+            "DELETE FROM daily_leaderboard_history WHERE day_index < ?1",
+            params![cutoff],
+        );
+        Ok(())
+    }
+
+    pub fn list_daily_history(&self, limit: usize) -> Result<Vec<crate::archive::DailySeasonSummary>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT season_date, settled_at, player_count, top10_json FROM daily_leaderboard_history ORDER BY day_index DESC LIMIT ?1")
+            .map_err(|e| format!("查询历史榜失败: {e}"))?;
+        let rows = stmt
+            .query_map(params![limit as i64], |row| {
+                let date: String = row.get(0)?;
+                let settled_at: u64 = row.get(1)?;
+                let player_count: i64 = row.get(2)?;
+                let top10_json: String = row.get(3)?;
+                Ok((date, settled_at, player_count.max(0) as usize, top10_json))
+            })
+            .map_err(|e| format!("读取历史榜失败: {e}"))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (date, settled_at, player_count, top10_json) =
+                row.map_err(|e| format!("解析历史榜行失败: {e}"))?;
+            let top10: Vec<crate::protocol::LeaderboardEntry> =
+                serde_json::from_str(&top10_json).unwrap_or_default();
+            out.push(crate::archive::DailySeasonSummary {
+                date,
+                settled_at,
+                player_count,
+                top10,
+            });
+        }
+        Ok(out)
     }
 
     fn wasm_path(&self, id: &str) -> PathBuf {

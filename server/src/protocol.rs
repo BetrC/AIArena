@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const ARENA_SIZE: f32 = 6400.0;
 pub const CENTER_ZONE_RADIUS: f32 = 920.0;
@@ -378,7 +378,7 @@ pub enum ArenaEvent {
     },
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LeaderboardEntry {
     pub id: String,
     pub name: String,

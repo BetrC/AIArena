@@ -1,3 +1,4 @@
+mod archive;
 mod admin;
 mod compiler;
 mod house_bots;
@@ -126,6 +127,8 @@ async fn main() {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(1000 / TICK_HZ));
         let mut ticks_since_save = 0u64;
+        let mut ticks_since_day_check = 0u64;
+        let mut current_beijing_day = archive::beijing_day_index(storage::unix_now());
         let mut broadcast_div = 0u8;
         let mut pending_events = Vec::new();
         loop {
@@ -144,6 +147,20 @@ async fn main() {
             };
             if let Some(live_state) = maybe_live {
                 save_live_state_atomic(&sim_live_path, &live_state);
+            }
+            ticks_since_day_check += 1;
+            if ticks_since_day_check >= TICK_HZ {
+                ticks_since_day_check = 0;
+                let now_sec = storage::unix_now();
+                let today = archive::beijing_day_index(now_sec);
+                if today > current_beijing_day {
+                    let settled_date = archive::beijing_date_string(current_beijing_day);
+                    match perform_daily_settlement(&sim_state, &settled_date, current_beijing_day, now_sec) {
+                        Ok(n) => info!("北京时间 24:00 自动结算完成: {settled_date}（Top {n} 已归档，战场已重置）"),
+                        Err(e) => error!("北京时间 24:00 自动结算失败: {e}"),
+                    }
+                    current_beijing_day = today;
+                }
             }
             broadcast_div += 1;
             if broadcast_div < 3 {
@@ -185,7 +202,12 @@ async fn main() {
         .route("/api/admin/bots/batch-delete", post(admin::admin_batch_delete_handler))
         .route("/api/admin/bots/{id}", patch(admin::admin_update_bot_handler).delete(admin::admin_delete_bot_handler))
         .route("/api/admin/bots/{id}/action", post(admin::admin_bot_action_handler))
+        .route("/api/history/leaderboard", get(history_leaderboard_handler))
         .route("/api/admin/bots/{id}/wasm", get(admin::admin_download_wasm_handler))
+        .route("/api/admin/archives", get(admin::admin_list_archives_handler))
+        .route("/api/admin/archives/{date}/download", get(admin::admin_download_archive_handler))
+        .route("/api/admin/archives/{date}/restore", post(admin::admin_restore_archive_handler))
+        .route("/api/admin/season/settle-now", post(admin::admin_settle_now_handler))
         .fallback_service(static_service)
         .layer(CorsLayer::permissive())
         .with_state(Arc::clone(&state));
@@ -907,4 +929,68 @@ fn extract_token(headers: &HeaderMap) -> Result<String, (StatusCode, Json<ErrorB
 
 pub(crate) fn api_err(status: StatusCode, msg: String) -> (StatusCode, Json<ErrorBody>) {
     (status, Json(ErrorBody { error: msg }))
+}
+
+
+pub(crate) fn perform_daily_settlement(
+    state: &AppState,
+    season_date: &str,
+    day_index: i64,
+    now_sec: u64,
+) -> Result<usize, String> {
+    let (top10, live_state, player_count) = {
+        let world = state.world.lock().unwrap();
+        (
+            world.export_daily_top10(),
+            world.export_live_state(),
+            world.player_bot_count(),
+        )
+    };
+    let data_dir = {
+        let storage = state.storage.lock().unwrap();
+        storage.save_daily_history(season_date, day_index, now_sec, player_count, &top10)?;
+        storage.data_dir().to_path_buf()
+    };
+    archive::create_restorable_archive(
+        &data_dir,
+        season_date,
+        day_index,
+        now_sec,
+        player_count,
+        &top10,
+        &live_state,
+    )?;
+    let fresh_live = {
+        let mut world = state.world.lock().unwrap();
+        world.reset_season();
+        world.export_live_state()
+    };
+    save_live_state_atomic(&data_dir.join("live_state.json"), &fresh_live);
+    Ok(top10.len())
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    days: Option<usize>,
+}
+
+async fn history_leaderboard_handler(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<HistoryQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorBody>)> {
+    let days = query.days.unwrap_or(7).clamp(1, 14);
+    let now_sec = storage::unix_now();
+    let today_idx = archive::beijing_day_index(now_sec);
+    let seasons = state
+        .storage
+        .lock()
+        .unwrap()
+        .list_daily_history(days)
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({
+        "current_beijing_date": archive::beijing_date_string(today_idx),
+        "next_reset_at": archive::next_beijing_midnight_unix(now_sec),
+        "retention_days": archive::ARCHIVE_RETENTION_DAYS,
+        "seasons": seasons,
+    })))
 }

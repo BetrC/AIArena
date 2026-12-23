@@ -306,3 +306,119 @@ pub async fn admin_download_wasm_handler(
         bytes,
     ))
 }
+
+
+pub async fn admin_list_archives_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorBody>)> {
+    require_admin(&headers, &state)?;
+    let data_dir = state.storage.lock().unwrap().data_dir().to_path_buf();
+    let files = crate::archive::list_archive_files(&data_dir);
+    let history = state
+        .storage
+        .lock()
+        .unwrap()
+        .list_daily_history(14)
+        .unwrap_or_default();
+    Ok(Json(serde_json::json!({
+        "retention_days": crate::archive::ARCHIVE_RETENTION_DAYS,
+        "archives": files,
+        "history": history,
+    })))
+}
+
+pub async fn admin_download_archive_handler(
+    State(state): State<Arc<AppState>>,
+    Path(date): Path<String>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorBody>)> {
+    require_admin(&headers, &state)?;
+    let data_dir = state.storage.lock().unwrap().data_dir().to_path_buf();
+    let bytes = crate::archive::read_archive_zip(&data_dir, &date)
+        .map_err(|e| api_err(StatusCode::NOT_FOUND, e))?;
+    let disp = format!("attachment; filename=\"ai-arena-archive-{date}.zip\"");
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "application/zip".to_string()),
+            (axum::http::header::CONTENT_DISPOSITION, disp),
+        ],
+        bytes,
+    ))
+}
+
+pub async fn admin_restore_archive_handler(
+    State(state): State<Arc<AppState>>,
+    Path(date): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorBody>)> {
+    require_admin(&headers, &state)?;
+    let now = crate::storage::unix_now();
+    let data_dir = state.storage.lock().unwrap().data_dir().to_path_buf();
+
+    // Backup current live state before restoring
+    {
+        let live = state.world.lock().unwrap().export_live_state();
+        let pre_restore = data_dir.join("live_state.before_restore.json");
+        if let Ok(json) = serde_json::to_string(&live) {
+            let _ = std::fs::write(&pre_restore, json);
+        }
+    }
+
+    let restored_live = crate::archive::extract_archive_for_restore(&data_dir, &date, now)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e))?;
+
+    let loaded_bots = {
+        let mut storage = state.storage.lock().unwrap();
+        storage
+            .reopen_connection()
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        storage
+            .load_all_bots()
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?
+    };
+
+    let mut restored_count = 0usize;
+    {
+        let mut world = state.world.lock().unwrap();
+        world.clear_player_bots();
+        for (rec, wasm_bytes) in loaded_bots {
+            if let Ok(instance) = state.sandbox.validate_and_instantiate(&wasm_bytes) {
+                world.add_player_bot(
+                    rec.id,
+                    rec.owner_key,
+                    rec.name,
+                    rec.color,
+                    rec.shape,
+                    rec.version,
+                    instance,
+                );
+            }
+        }
+        restored_count = world.restore_live_state(&restored_live);
+    }
+
+    info!("管理员从归档 {date}.zip 恢复战场成功，恢复 {restored_count} 台战机");
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "date": date,
+        "restored_bots": restored_count,
+    })))
+}
+
+pub async fn admin_settle_now_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorBody>)> {
+    require_admin(&headers, &state)?;
+    let now = crate::storage::unix_now();
+    let day_idx = crate::archive::beijing_day_index(now);
+    let date_str = crate::archive::beijing_date_string(day_idx);
+    let settled = crate::perform_daily_settlement(&state, &date_str, day_idx, now)
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "date": date_str,
+        "top10_count": settled,
+    })))
+}

@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Check,
   Copy,
+  Archive,
   Download,
   Edit3,
   Eye,
@@ -91,6 +92,8 @@ export function AdminPage() {
   const [loading, setLoading] = useState<boolean>(false);
 
   const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [archives, setArchives] = useState<{ date: string; bytes: number; modified_at: number }[]>([]);
+  const [archivesOpen, setArchivesOpen] = useState<boolean>(false);
   const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
   const [sortKey, setSortKey] = useState<SortKey>('energy');
@@ -134,6 +137,12 @@ export function AdminPage() {
         }
         const data = (await res.json()) as AdminOverview;
         setOverview(data);
+        fetch('/api/admin/archives', { headers: { 'X-Admin-Token': activeToken } })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((ad) => {
+            if (ad && Array.isArray(ad.archives)) setArchives(ad.archives);
+          })
+          .catch(() => {});
         setAuthed(true);
         setAuthError('');
         localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, activeToken);
@@ -306,6 +315,56 @@ export function AdminPage() {
     }
   };
 
+  const handleDownloadArchive = async (date: string) => {
+    const res = await fetch(`/api/admin/archives/${encodeURIComponent(date)}/download`, {
+      headers: { 'X-Admin-Token': token },
+    });
+    if (!res.ok) {
+      showToast('下载归档失败');
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ai-arena-archive-${date}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleRestoreArchive = async (date: string) => {
+    if (!window.confirm(`确定从 ${date}.zip 完整恢复战场吗？当前战局将被替换（恢复前会自动备份 live_state.before_restore.json）。`)) return;
+    const res = await fetch(`/api/admin/archives/${encodeURIComponent(date)}/restore`, {
+      method: 'POST',
+      headers: { 'X-Admin-Token': token },
+    });
+    if (res.ok) {
+      const d = await res.json();
+      showToast(`已从 ${date} 恢复战场（${d.restored_bots} 台战机）`);
+      fetchOverview();
+    } else {
+      const err = await res.json().catch(() => ({ error: '恢复失败' }));
+      showToast(err.error || '恢复失败');
+    }
+  };
+
+  const handleSettleNow = async () => {
+    if (!window.confirm('确定立即执行今日结算、生成完整 .zip 归档并重置战场吗？所有战机能量与 KDA 将归零重新开打！')) return;
+    const res = await fetch('/api/admin/season/settle-now', {
+      method: 'POST',
+      headers: { 'X-Admin-Token': token },
+    });
+    if (res.ok) {
+      const d = await res.json();
+      showToast(`已归档 ${d.date}.zip 并重置战场`);
+      fetchOverview();
+    } else {
+      showToast('手动结算失败');
+    }
+  };
+
   const handleDownloadWasm = async (bot: AdminBotRow) => {
     const res = await fetch(`/api/admin/bots/${encodeURIComponent(bot.id)}/wasm`, {
       headers: { 'X-Admin-Token': token },
@@ -465,9 +524,59 @@ export function AdminPage() {
               <Trash2 className="w-3.5 h-3.5" /> 批量删除 ({selectedIds.size})
             </button>
           )}
+          <button
+            onClick={() => setArchivesOpen((v) => !v)}
+            className="px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Archive className="w-3.5 h-3.5" /> 14天归档 ({archives.length})
+          </button>
           <span className="text-xs text-slate-400">显示 {filteredBots.length} 台</span>
         </div>
       </div>
+
+      {archivesOpen && (
+        <div className="shrink-0 px-4 py-3 border-b border-amber-400/25 bg-slate-950/90 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-amber-200 font-bold flex items-center gap-1.5">
+              <Archive className="w-4 h-4 text-amber-300" />
+              每日 24:00（北京时间）完整可恢复归档（含 arena.db + wasms + live_state.json，滚动保留 14 天）
+            </span>
+            <button
+              onClick={handleSettleNow}
+              className="px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-bold cursor-pointer"
+            >
+              立即手动归档并重置战场
+            </button>
+          </div>
+          {archives.length === 0 ? (
+            <div className="text-xs text-slate-400">暂无每日归档包（今晚 24:00 自动生成，或可点击右侧手动归档）</div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {archives.map((a) => (
+                <div
+                  key={a.date}
+                  className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 flex items-center gap-2 text-xs font-mono"
+                >
+                  <span className="text-amber-300 font-bold">{a.date}.zip</span>
+                  <span className="text-slate-400">{(a.bytes / 1024).toFixed(0)} KB</span>
+                  <button
+                    onClick={() => handleDownloadArchive(a.date)}
+                    className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 cursor-pointer"
+                  >
+                    下载
+                  </button>
+                  <button
+                    onClick={() => handleRestoreArchive(a.date)}
+                    className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 cursor-pointer"
+                  >
+                    恢复战场
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Main Scrollable Table */}
       <div className="flex-1 overflow-auto p-4">

@@ -450,6 +450,105 @@ impl ArenaWorld {
         true
     }
 
+    pub fn player_bot_count(&self) -> usize {
+        self.bots.iter().filter(|b| !b.is_house).count()
+    }
+
+    pub fn export_daily_top10(&self) -> Vec<LeaderboardEntry> {
+        let mut entries: Vec<LeaderboardEntry> = self
+            .bots
+            .iter()
+            .filter(|b| !b.is_house)
+            .map(|b| LeaderboardEntry {
+                id: b.id.clone(),
+                name: b.name.clone(),
+                color: b.color.clone(),
+                shape: b.shape.clone(),
+                energy: b.energy,
+                kills: b.kills,
+                deaths: b.deaths,
+                assists: b.assists,
+                streak: b.kill_streak,
+                avg_us: b.avg_us,
+                alive_sec: b.alive_sec,
+                is_house: b.is_house,
+                version: b.version,
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            b.energy
+                .total_cmp(&a.energy)
+                .then_with(|| b.kills.cmp(&a.kills))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        entries.truncate(10);
+        entries
+    }
+
+    pub fn reset_season(&mut self) {
+        self.bullets.clear();
+        self.vortices.clear();
+        self.weapon_pickups.clear();
+        self.orbs.clear();
+        self.airdrop = AirdropPhase::Cooldown(AIRDROP_FIRST_DELAY);
+        self.normal_orb_timer = NORMAL_ORB_REGEN_SEC;
+        self.center_orb_timer = CENTER_ORB_REGEN_SEC;
+        self.weapon_spawn_timer = 0.5;
+
+        let bot_count = self.bots.len();
+        for i in 0..bot_count {
+            let (sx, sy) = self.pick_safe_spawn();
+            let b = &mut self.bots[i];
+            b.alive = true;
+            b.respawn_timer = 0.0;
+            b.x = sx;
+            b.y = sy;
+            b.vx = 0.0;
+            b.vy = 0.0;
+            b.energy = START_ENERGY;
+            b.recent_peak_energy = START_ENERGY;
+            b.shield = SHIELD_DURATION;
+            b.charge = 0.0;
+            b.fire_cd = 0.0;
+            b.dash_cd = 0.0;
+            b.dash_timer = 0.0;
+            b.collision_cd = 0.0;
+            b.reveal_timer = 0.0;
+            b.orbit_cd = [0.0; 3];
+            b.weapon = WEAPON_PULSE;
+            b.weapon_ammo = 0;
+            b.weapon_ttl = 0.0;
+            b.kills = 0;
+            b.deaths = 0;
+            b.assists = 0;
+            b.kill_streak = 0;
+            b.combat_grace = 0.0;
+            b.alive_sec = 0.0;
+            b.recent_damage_by.clear();
+        }
+        self.seed_initial_orbs();
+        let mut rng = rand::thread_rng();
+        for _ in 0..14 {
+            let (x, y) = self.pick_open_point(80.0);
+            let weapon = rng.gen_range(WEAPON_SHOTGUN..=WEAPON_PLASMA_NOVA);
+            let id = self.alloc_id();
+            self.weapon_pickups.push(WeaponPickup {
+                id,
+                x,
+                y,
+                weapon,
+                ttl: WEAPON_PICKUP_TTL,
+            });
+        }
+    }
+
+    pub fn clear_player_bots(&mut self) {
+        self.bots.retain(|b| b.is_house);
+        self.bullets.clear();
+        self.vortices.clear();
+        self.rebalance_house_bots();
+    }
+
     pub fn current_tick(&self) -> u32 {
         self.tick
     }
@@ -3928,6 +4027,28 @@ mod tests {
         let p = pillars[0];
         assert!(segment_blocked_by_pillars(p.x - 150.0, p.y, p.x + 150.0, p.y, &pillars));
         assert!(!segment_blocked_by_pillars(100.0, 100.0, 300.0, 100.0, &pillars));
+    }
+
+
+    #[test]
+    fn reset_season_keeps_player_bots_and_clears_stats() {
+        let mut world = ArenaWorld::new();
+        world.bots[0].is_house = false;
+        world.bots[0].energy = 2500.0;
+        world.bots[0].kills = 42;
+        world.bots[0].kill_streak = 15;
+        world.bots[0].weapon = WEAPON_MORTAR;
+        let top10 = world.export_daily_top10();
+        assert_eq!(top10.len(), 1);
+        assert_eq!(top10[0].kills, 42);
+
+        world.reset_season();
+        assert_eq!(world.player_bot_count(), 1);
+        assert!((world.bots[0].energy - START_ENERGY).abs() < 1e-2);
+        assert_eq!(world.bots[0].kills, 0);
+        assert_eq!(world.bots[0].kill_streak, 0);
+        assert_eq!(world.bots[0].weapon, WEAPON_PULSE);
+        assert_eq!(world.weapon_pickups.len(), 14);
     }
 
     #[test]

@@ -9,13 +9,16 @@ import {
   Plus,
   Radio,
   Skull,
+  Clock,
   Sparkles,
+  Trophy,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { ArenaAudio } from './audio';
 import { BotDrawer } from './components/BotDrawer';
 import { ChangelogModal, LATEST_CHANGELOG_VERSION } from './components/ChangelogModal';
+import { HistoryLeaderboardModal } from './components/HistoryLeaderboardModal';
 import { Minimap } from './components/Minimap';
 import { ArenaRenderer, MinimapPulse } from './renderer';
 import { WireV4Decoder } from './wire_v4';
@@ -92,6 +95,31 @@ export function App() {
   const [followBotId, setFollowBotId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [resetCountdown, setResetCountdown] = useState<string>(() => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const cstSec = (nowSec + 8 * 3600) % 86400;
+    const rem = 86400 - cstSec;
+    const h = Math.floor(rem / 3600);
+    const m = Math.floor((rem % 3600) / 60);
+    const s = rem % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  });
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const cstSec = (nowSec + 8 * 3600) % 86400;
+      const rem = 86400 - cstSec;
+      const h = Math.floor(rem / 3600);
+      const m = Math.floor((rem % 3600) / 60);
+      const s = rem % 60;
+      setResetCountdown(
+        `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`,
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [hasUnreadChangelog, setHasUnreadChangelog] = useState(
     () => localStorage.getItem(SEEN_CHANGELOG_KEY) !== LATEST_CHANGELOG_VERSION,
   );
@@ -163,6 +191,7 @@ export function App() {
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setChangelogOpen(false);
+        setHistoryOpen(false);
         setFollowBotId(null);
         renderer.setFollowBot(null);
       }
@@ -523,6 +552,19 @@ export function App() {
               )}
             </div>
           )}
+          <div className="px-3 py-1.5 border-t border-slate-800/80 bg-slate-900/55 flex items-center justify-between gap-2 text-[10px]">
+            <span className="text-slate-400 flex items-center gap-1 whitespace-nowrap">
+              <Clock className="w-3 h-3 text-amber-300/80 shrink-0" />
+              每日 24:00(京) 重置 · <b className="font-mono text-amber-200">{resetCountdown}</b>
+            </span>
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(true)}
+              className="text-amber-300 hover:text-amber-200 font-semibold flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <Trophy className="w-3 h-3" /> 近7天榜
+            </button>
+          </div>
         </div>
       </div>
 
@@ -682,6 +724,14 @@ export function App() {
           </button>
 
           <button
+            onClick={() => setHistoryOpen(true)}
+            className="p-1.5 md:p-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-amber-400/30 text-amber-300 transition cursor-pointer shrink-0"
+            title="查看近 7 天历史霸主榜"
+          >
+            <Trophy className="w-4 h-4" />
+          </button>
+
+          <button
             onClick={openChangelog}
             className="relative p-1.5 md:p-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 transition cursor-pointer shrink-0"
             title="查看战场更新日志"
@@ -725,6 +775,7 @@ export function App() {
       />
 
       <ChangelogModal open={changelogOpen} onClose={() => setChangelogOpen(false)} />
+      <HistoryLeaderboardModal open={historyOpen} onClose={() => setHistoryOpen(false)} />
     </div>
   );
 }
