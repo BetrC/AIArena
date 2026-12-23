@@ -101,6 +101,7 @@ struct ArenaBot {
     fire_cd: f32,
     dash_cd: f32,
     dash_timer: f32,
+    collision_cd: f32,
     shield: f32,
     charge: f32,
     reveal_timer: f32,
@@ -387,6 +388,7 @@ impl ArenaWorld {
             fire_cd: 0.0,
             dash_cd: 0.0,
             dash_timer: 0.0,
+            collision_cd: 0.0,
             shield: SHIELD_DURATION,
             charge: 0.0,
             reveal_timer: 0.0,
@@ -494,6 +496,7 @@ impl ArenaWorld {
             bot.fire_cd = 0.0;
             bot.dash_cd = 0.0;
             bot.dash_timer = 0.0;
+            bot.collision_cd = 0.0;
             bot.weapon = WEAPON_PULSE;
             bot.weapon_ammo = 0;
             bot.weapon_ttl = 0.0;
@@ -626,6 +629,7 @@ impl ArenaWorld {
                 b.fire_cd = 0.0;
                 b.dash_cd = 0.0;
                 b.dash_timer = 0.0;
+                b.collision_cd = 0.0;
                 b.shield = SHIELD_DURATION;
                 b.charge = 0.0;
                 b.reveal_timer = 0.0;
@@ -862,6 +866,7 @@ impl ArenaWorld {
             bot.fire_cd = (bot.fire_cd - DT).max(0.0);
             bot.dash_cd = (bot.dash_cd - DT).max(0.0);
             bot.dash_timer = (bot.dash_timer - DT).max(0.0);
+            bot.collision_cd = (bot.collision_cd - DT).max(0.0);
             bot.shield = (bot.shield - DT).max(0.0);
             bot.reveal_timer = (bot.reveal_timer - DT).max(0.0);
             if bot.weapon != WEAPON_PULSE {
@@ -1693,7 +1698,8 @@ impl ArenaWorld {
             self.bullets.push(b);
         }
 
-        // 5. Firm circle separation between bots
+        // 5. Firm circle separation & non-ally collision damage detection
+        let mut bot_collisions: Vec<(usize, usize, f32, f32, f32)> = Vec::new();
         let bot_len = self.bots.len();
         for i in 0..bot_len {
             if !self.bots[i].alive {
@@ -1717,6 +1723,29 @@ impl ArenaWorld {
                     self.bots[i].y = (self.bots[i].y - ny * push).clamp(24.0, ARENA_SIZE - 24.0);
                     self.bots[j].x = (self.bots[j].x + nx * push).clamp(24.0, ARENA_SIZE - 24.0);
                     self.bots[j].y = (self.bots[j].y + ny * push).clamp(24.0, ARENA_SIZE - 24.0);
+
+                    let is_ally = !self.bots[i].is_house
+                        && !self.bots[j].is_house
+                        && !self.bots[i].owner_key.is_empty()
+                        && self.bots[i].owner_key == self.bots[j].owner_key;
+                    if !is_ally {
+                        let rel_vx = self.bots[i].vx - self.bots[j].vx;
+                        let rel_vy = self.bots[i].vy - self.bots[j].vy;
+                        let closing = (rel_vx * nx + rel_vy * ny).max(0.0);
+                        let speed_bonus = (closing / 300.0).clamp(0.0, 1.0) * 10.0;
+                        let mid_x = (self.bots[i].x + self.bots[j].x) * 0.5;
+                        let mid_y = (self.bots[i].y + self.bots[j].y) * 0.5;
+
+                        // Elastic bounce separation
+                        self.bots[i].vx -= nx * 240.0;
+                        self.bots[i].vy -= ny * 240.0;
+                        self.bots[j].vx += nx * 240.0;
+                        self.bots[j].vy += ny * 240.0;
+
+                        if self.bots[i].collision_cd <= 0.0 || self.bots[j].collision_cd <= 0.0 {
+                            bot_collisions.push((i, j, mid_x, mid_y, speed_bonus));
+                        }
+                    }
                 }
             }
         }
@@ -1751,6 +1780,60 @@ impl ArenaWorld {
         let mut assist_credits: Vec<String> = Vec::new();
         let mut dropped_orbs: Vec<(f32, f32, f32)> = Vec::new();
         let mut dropped_weapons: Vec<(f32, f32, u8)> = Vec::new();
+
+        for (i, j, mx, my, speed_bonus) in bot_collisions {
+            let id_i = self.bots[i].id.clone();
+            let id_j = self.bots[j].id.clone();
+            let col_i = self.bots[i].color.clone();
+            let col_j = self.bots[j].color.clone();
+            let can_hit_i = self.bots[i].alive && self.bots[i].shield <= 0.0 && self.bots[i].collision_cd <= 0.0;
+            let can_hit_j = self.bots[j].alive && self.bots[j].shield <= 0.0 && self.bots[j].collision_cd <= 0.0;
+            if can_hit_i || can_hit_j {
+                events.push(ArenaEvent::Clash { x: mx, y: my });
+                events.push(ArenaEvent::Explosion {
+                    x: mx,
+                    y: my,
+                    radius: 58.0 + speed_bonus * 3.2,
+                    color: "#fde047".to_string(),
+                });
+            }
+            if can_hit_i {
+                let dmg_i = 14.0 + self.bots[i].energy * 0.015 + speed_bonus;
+                self.bots[i].collision_cd = 0.35;
+                apply_bot_damage(
+                    &mut self.bots[i],
+                    &id_j,
+                    dmg_i,
+                    mx,
+                    my,
+                    &col_j,
+                    &owner_meta,
+                    &mut events,
+                    &mut kill_credits,
+                    &mut assist_credits,
+                    &mut dropped_orbs,
+                    &mut dropped_weapons,
+                );
+            }
+            if can_hit_j {
+                let dmg_j = 14.0 + self.bots[j].energy * 0.015 + speed_bonus;
+                self.bots[j].collision_cd = 0.35;
+                apply_bot_damage(
+                    &mut self.bots[j],
+                    &id_i,
+                    dmg_j,
+                    mx,
+                    my,
+                    &col_i,
+                    &owner_meta,
+                    &mut events,
+                    &mut kill_credits,
+                    &mut assist_credits,
+                    &mut dropped_orbs,
+                    &mut dropped_weapons,
+                );
+            }
+        }
         let mut siphon_heals: Vec<(String, f32, f32, f32)> = Vec::new();
 
         for (owner_id, ex, ey, emp_r, dmg) in emp_blasts {
@@ -3122,6 +3205,7 @@ impl ArenaWorld {
                     fire_cd: 0.0,
                     dash_cd: 0.0,
                     dash_timer: 0.0,
+            collision_cd: 0.0,
                     shield: SHIELD_DURATION,
                     charge: 0.0,
                     reveal_timer: 0.0,
@@ -3684,6 +3768,64 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn non_ally_collision_damages_and_bounces_both_bots() {
+        let mut world = ArenaWorld::new();
+        world.bots[0].alive = true;
+        world.bots[0].shield = 0.0;
+        world.bots[0].is_house = false;
+        world.bots[0].owner_key = "owner-a".to_string();
+        world.bots[0].x = 2500.0;
+        world.bots[0].y = 2500.0;
+        world.bots[0].energy = 200.0;
+
+        world.bots[1].alive = true;
+        world.bots[1].shield = 0.0;
+        world.bots[1].is_house = false;
+        world.bots[1].owner_key = "owner-b".to_string();
+        world.bots[1].x = 2515.0;
+        world.bots[1].y = 2500.0;
+        world.bots[1].energy = 200.0;
+
+        world.step();
+        assert!(world.bots[0].energy < 190.0, "bot 0 should take collision damage");
+        assert!(world.bots[1].energy < 190.0, "bot 1 should take collision damage");
+        assert!(world.bots[0].collision_cd > 0.25, "collision cooldown should be active");
+        assert!(world.bots[1].collision_cd > 0.25, "collision cooldown should be active");
+    }
+
+    #[test]
+    fn ally_collision_deals_zero_damage() {
+        let mut world = ArenaWorld::new();
+        world.orbs.clear();
+        world.bots[0].alive = true;
+        world.bots[0].shield = 0.0;
+        world.bots[0].is_house = false;
+        world.bots[0].owner_key = "same-owner".to_string();
+        world.bots[0].x = 2500.0;
+        world.bots[0].y = 2500.0;
+        world.bots[0].energy = 200.0;
+        world.bots[0].fire_cd = 5.0;
+        world.bots[0].dash_cd = 5.0;
+
+        world.bots[1].alive = true;
+        world.bots[1].shield = 0.0;
+        world.bots[1].is_house = false;
+        world.bots[1].owner_key = "same-owner".to_string();
+        world.bots[1].x = 2515.0;
+        world.bots[1].y = 2500.0;
+        world.bots[1].energy = 200.0;
+        world.bots[1].fire_cd = 5.0;
+        world.bots[1].dash_cd = 5.0;
+
+        world.step();
+        assert_eq!(world.bots[0].collision_cd, 0.0, "ally bot 0 should not trigger collision_cd");
+        assert_eq!(world.bots[1].collision_cd, 0.0, "ally bot 1 should not trigger collision_cd");
+        assert!((world.bots[0].energy - 200.0).abs() < 1.0, "ally bot 0 should take 0 collision damage");
+        assert!((world.bots[1].energy - 200.0).abs() < 1.0, "ally bot 1 should take 0 collision damage");
+    }
 
     #[test]
     fn killing_enemy_with_special_weapon_drops_weapon_pickup() {
