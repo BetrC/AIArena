@@ -18,7 +18,7 @@ use crate::protocol::{
 use crate::sandbox::WasmBotInstance;
 use crate::storage::unix_now;
 
-pub const ARENA_BUILD_ID: &str = "v4.3-turbo-net";
+pub const ARENA_BUILD_ID: &str = "v4.4-ultra-bin";
 
 const MIN_ACTIVE_BOTS: usize = 8;
 const NORMAL_ORB_TARGET: usize = 360;

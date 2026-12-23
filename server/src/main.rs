@@ -3,7 +3,7 @@ mod house_bots;
 mod protocol;
 mod sandbox;
 mod storage;
-mod wire;
+mod wire_v3;
 mod world;
 
 use std::fs;
@@ -36,8 +36,8 @@ struct AppState {
     sandbox: WasmSandboxEngine,
     compiler: CloudRustCompiler,
     storage: Mutex<BotStorage>,
-    snapshot_tx: broadcast::Sender<Arc<Vec<u8>>>,
-    latest_snapshot: Mutex<Option<protocol::WorldSnapshot>>,
+    snapshot_tx: broadcast::Sender<Arc<protocol::WorldSnapshot>>,
+    latest_snapshot: Mutex<Option<Arc<protocol::WorldSnapshot>>>,
 }
 
 const MAX_BOTS_PER_OWNER: usize = 2;
@@ -105,7 +105,7 @@ async fn main() {
         }
     }
 
-    let (snapshot_tx, _) = broadcast::channel::<Arc<Vec<u8>>>(32);
+    let (snapshot_tx, _) = broadcast::channel::<Arc<protocol::WorldSnapshot>>(32);
     let state = Arc::new(AppState {
         world: Mutex::new(world),
         sandbox,
@@ -122,7 +122,6 @@ async fn main() {
         let mut ticks_since_save = 0u64;
         let mut broadcast_div = 0u8;
         let mut pending_events = Vec::new();
-        let mut wire_encoder = wire::WireEncoder::new();
         loop {
             interval.tick().await;
             let (mut snapshot, maybe_live) = {
@@ -150,17 +149,13 @@ async fn main() {
                 pending_events.append(&mut snapshot.events);
                 snapshot.events = std::mem::take(&mut pending_events);
             }
-            let encoded = if sim_state.snapshot_tx.receiver_count() > 0 {
-                wire_encoder.encode_delta(&snapshot)
-            } else {
-                None
-            };
+            let snap_arc = Arc::new(snapshot);
             {
                 let mut latest = sim_state.latest_snapshot.lock().unwrap();
-                *latest = Some(snapshot);
+                *latest = Some(Arc::clone(&snap_arc));
             }
-            if let Some(bytes) = encoded {
-                let _ = sim_state.snapshot_tx.send(Arc::new(bytes));
+            if sim_state.snapshot_tx.receiver_count() > 0 {
+                let _ = sim_state.snapshot_tx.send(snap_arc);
             }
         }
     });
@@ -220,15 +215,20 @@ struct WsQuery {
     v: Option<u8>,
 }
 
+#[derive(Deserialize)]
+struct ClientViewportMsg {
+    v: [f32; 4],
+}
+
 async fn ws_handler(
     ws: WebSocketUpgrade,
     Query(query): Query<WsQuery>,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
-    if query.v == Some(2) {
-        ws.on_upgrade(move |socket| handle_socket_v2(socket, state))
-    } else {
-        ws.on_upgrade(move |socket| handle_socket_legacy(socket))
+    match query.v {
+        Some(3) => ws.on_upgrade(move |socket| handle_socket_v3(socket, state)),
+        Some(2) => ws.on_upgrade(move |socket| handle_socket_v2_reload(socket)),
+        _ => ws.on_upgrade(move |socket| handle_socket_legacy(socket)),
     }
 }
 
@@ -240,33 +240,68 @@ async fn handle_socket_legacy(mut socket: WebSocket) {
     let _ = socket.send(Message::Text(reload_msg.into())).await;
 }
 
-fn encode_latest_full(state: &AppState) -> Option<Vec<u8>> {
-    let snap = state.latest_snapshot.lock().unwrap().clone()?;
-    wire::WireEncoder::encode_full(&snap)
-}
-
-async fn handle_socket_v2(mut socket: WebSocket, state: Arc<AppState>) {
-    let mut rx = state.snapshot_tx.subscribe();
-    if let Some(full_bytes) = encode_latest_full(&state) {
-        if socket.send(Message::Binary(full_bytes.into())).await.is_err() {
-            return;
+async fn handle_socket_v2_reload(mut socket: WebSocket) {
+    let raw = format!(
+        r#"{{"f":1,"t":0,"bid":"{}","pc":0,"b":[],"lb":[]}}"#,
+        world::ARENA_BUILD_ID
+    );
+    let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+    if enc.write_all(raw.as_bytes()).is_ok() {
+        if let Ok(bytes) = enc.finish() {
+            let _ = socket.send(Message::Binary(bytes.into())).await;
         }
     }
+}
+
+async fn handle_socket_v3(mut socket: WebSocket, state: Arc<AppState>) {
+    let mut rx = state.snapshot_tx.subscribe();
+    let mut wire = wire_v3::ClientWireV3::new();
+
+    let initial_snap = state.latest_snapshot.lock().unwrap().clone();
+    if let Some(snap) = initial_snap {
+        if let Some(bytes) = wire.encode(&snap, state.snapshot_tx.receiver_count() as u16) {
+            if socket.send(Message::Binary(bytes.into())).await.is_err() {
+                return;
+            }
+        }
+    }
+
     loop {
-        match rx.recv().await {
-            Ok(payload) => {
-                if socket.send(Message::Binary((*payload).clone().into())).await.is_err() {
-                    break;
-                }
-            }
-            Err(broadcast::error::RecvError::Lagged(_)) => {
-                if let Some(full_bytes) = encode_latest_full(&state) {
-                    if socket.send(Message::Binary(full_bytes.into())).await.is_err() {
-                        break;
+        tokio::select! {
+            recv = rx.recv() => {
+                match recv {
+                    Ok(snap) => {
+                        if let Some(bytes) = wire.encode(&snap, state.snapshot_tx.receiver_count() as u16) {
+                            if socket.send(Message::Binary(bytes.into())).await.is_err() {
+                                break;
+                            }
+                        }
                     }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        wire.reset_for_keyframe();
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
-            Err(broadcast::error::RecvError::Closed) => break,
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Text(text))) => {
+                        if let Ok(msg) = serde_json::from_str::<ClientViewportMsg>(&text) {
+                            let [x0, y0, x1, y1] = msg.v;
+                            if x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite() && x1 >= x0 && y1 >= y0 {
+                                wire.viewport = wire_v3::Viewport {
+                                    min_x: x0.clamp(0.0, 6400.0),
+                                    min_y: y0.clamp(0.0, 6400.0),
+                                    max_x: x1.clamp(0.0, 6400.0),
+                                    max_y: y1.clamp(0.0, 6400.0),
+                                };
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    _ => {}
+                }
+            }
         }
     }
 }

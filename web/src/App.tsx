@@ -15,7 +15,7 @@ import { BotDrawer } from './components/BotDrawer';
 import { ChangelogModal, LATEST_CHANGELOG_VERSION } from './components/ChangelogModal';
 import { Minimap } from './components/Minimap';
 import { ArenaRenderer, MinimapPulse } from './renderer';
-import { WireDecoder } from './wire';
+import { WireV3Decoder } from './wire_v3';
 import { CameraState, KillFeedItem, SavedBotCreds, WorldSnapshot } from './types';
 
 const STORAGE_KEY = 'ai_arena_saved_bots_v1';
@@ -80,6 +80,11 @@ export function App() {
   const myBotIds = useMemo(() => new Set(savedBots.map((b) => b.id)), [savedBots]);
   const hasAutoFocused = useRef(false);
   const seenBuildId = useRef<string | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const lastViewportSentRef = useRef<{ t: number; rect: [number, number, number, number] }>({
+    t: 0,
+    rect: [0, 0, 0, 0],
+  });
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(savedBots));
@@ -98,6 +103,31 @@ export function App() {
           lastCamSync = now;
           setCamera(cam);
           setPulses(activePulses);
+        }
+        const sock = wsRef.current;
+        if (sock && sock.readyState === WebSocket.OPEN) {
+          const last = lastViewportSentRef.current;
+          if (now - last.t >= 150) {
+            const zoom = Math.max(0.12, cam.zoom);
+            const halfW = (window.innerWidth * 0.5) / zoom + 450;
+            const halfH = (window.innerHeight * 0.5) / zoom + 450;
+            const rect: [number, number, number, number] = [
+              Math.max(0, Math.round(cam.x - halfW)),
+              Math.max(0, Math.round(cam.y - halfH)),
+              Math.min(6400, Math.round(cam.x + halfW)),
+              Math.min(6400, Math.round(cam.y + halfH)),
+            ];
+            const prev = last.rect;
+            const moved =
+              Math.abs(rect[0] - prev[0]) > 100 ||
+              Math.abs(rect[1] - prev[1]) > 100 ||
+              Math.abs(rect[2] - prev[2]) > 100 ||
+              Math.abs(rect[3] - prev[3]) > 100;
+            if (moved || last.t === 0) {
+              lastViewportSentRef.current = { t: now, rect };
+              sock.send(JSON.stringify({ v: rect }));
+            }
+          }
         }
       },
       onFollowBroken: () => setFollowBotId(null),
@@ -127,7 +157,7 @@ export function App() {
     let reconnectTimer = 0;
     let disposed = false;
 
-    const decoder = new WireDecoder();
+    const decoder = new WireV3Decoder();
     let decodeChain = Promise.resolve();
     let lastUiSync = 0;
 
@@ -152,10 +182,15 @@ export function App() {
       if (disposed) return;
       decoder.reset();
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${window.location.host}/ws?v=2`);
+      ws = new WebSocket(`${proto}//${window.location.host}/ws?v=3`);
       ws.binaryType = 'arraybuffer';
-      ws.onopen = () => setConnected(true);
+      wsRef.current = ws;
+      ws.onopen = () => {
+        setConnected(true);
+        lastViewportSentRef.current.t = 0;
+      };
       ws.onclose = () => {
+        if (wsRef.current === ws) wsRef.current = null;
         setConnected(false);
         if (!disposed) {
           reconnectTimer = window.setTimeout(connect, 1500);
@@ -380,9 +415,16 @@ export function App() {
               {connected ? '24H 激战' : '重连中'}
             </span>
             {snapshot && (
-              <span className="text-slate-400">
-                · 玩家 <b className="text-amber-300">{snapshot.player_count}</b>
-              </span>
+              <>
+                <span className="text-slate-400">
+                  · 玩家 <b className="text-amber-300">{snapshot.player_count}</b>
+                </span>
+                {typeof snapshot.viewer_count === 'number' && (
+                  <span className="text-slate-400" title="当前在线客户端数量">
+                    · 在线 <b className="text-cyan-300">{snapshot.viewer_count}</b>
+                  </span>
+                )}
+              </>
             )}
           </div>
         </div>

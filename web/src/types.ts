@@ -157,6 +157,7 @@ export interface WorldSnapshot {
   arena_size: number;
   center_radius: number;
   player_count: number;
+  viewer_count?: number;
   pillars: CircleZone[];
   nebulae: CircleZone[];
   airdrop: AirdropSnapshot | null;
