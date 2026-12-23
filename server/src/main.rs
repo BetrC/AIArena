@@ -1,3 +1,4 @@
+mod admin;
 mod compiler;
 mod house_bots;
 mod protocol;
@@ -16,7 +17,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::{get, post, put};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -31,13 +32,14 @@ use crate::sandbox::WasmSandboxEngine;
 use crate::storage::{BotStorage, StoredBotRecord};
 use crate::world::ArenaWorld;
 
-struct AppState {
+pub(crate) struct AppState {
     world: Mutex<ArenaWorld>,
     sandbox: WasmSandboxEngine,
     compiler: CloudRustCompiler,
     storage: Mutex<BotStorage>,
     snapshot_tx: broadcast::Sender<Arc<protocol::WorldSnapshot>>,
     latest_snapshot: Mutex<Option<Arc<protocol::WorldSnapshot>>>,
+    admin_token: Option<String>,
 }
 
 const MAX_BOTS_PER_OWNER: usize = 2;
@@ -55,7 +57,7 @@ struct BotCreateResponse {
 }
 
 #[derive(Serialize)]
-struct ErrorBody {
+pub(crate) struct ErrorBody {
     error: String,
 }
 
@@ -113,6 +115,10 @@ async fn main() {
         storage: Mutex::new(storage),
         snapshot_tx,
         latest_snapshot: Mutex::new(None),
+        admin_token: std::env::var("ADMIN_TOKEN")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
     });
 
     let sim_state = Arc::clone(&state);
@@ -140,7 +146,7 @@ async fn main() {
                 save_live_state_atomic(&sim_live_path, &live_state);
             }
             broadcast_div += 1;
-            if broadcast_div < 2 {
+            if broadcast_div < 3 {
                 pending_events.append(&mut snapshot.events);
                 continue;
             }
@@ -162,7 +168,7 @@ async fn main() {
 
     let web_dist = PathBuf::from("../web/dist");
     let static_service = ServeDir::new(&web_dist)
-        .not_found_service(ServeFile::new(web_dist.join("index.html")));
+        .fallback(ServeFile::new(web_dist.join("index.html")));
 
     let app = Router::new()
         .route("/ws", get(ws_handler))
@@ -175,6 +181,11 @@ async fn main() {
         .route("/api/bots/{id}/status", get(bot_status_handler))
         .route("/api/rules", get(rules_handler))
         .route("/api/templates/{lang}", get(template_handler))
+        .route("/api/admin/overview", get(admin::admin_overview_handler))
+        .route("/api/admin/bots/batch-delete", post(admin::admin_batch_delete_handler))
+        .route("/api/admin/bots/{id}", patch(admin::admin_update_bot_handler).delete(admin::admin_delete_bot_handler))
+        .route("/api/admin/bots/{id}/action", post(admin::admin_bot_action_handler))
+        .route("/api/admin/bots/{id}/wasm", get(admin::admin_download_wasm_handler))
         .fallback_service(static_service)
         .layer(CorsLayer::permissive())
         .with_state(Arc::clone(&state));
@@ -894,6 +905,6 @@ fn extract_token(headers: &HeaderMap) -> Result<String, (StatusCode, Json<ErrorB
         .ok_or_else(|| api_err(StatusCode::UNAUTHORIZED, "缺少 X-Bot-Token 密钥头".to_string()))
 }
 
-fn api_err(status: StatusCode, msg: String) -> (StatusCode, Json<ErrorBody>) {
+pub(crate) fn api_err(status: StatusCode, msg: String) -> (StatusCode, Json<ErrorBody>) {
     (status, Json(ErrorBody { error: msg }))
 }

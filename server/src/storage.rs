@@ -4,6 +4,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct StoredBotSummary {
+    pub id: String,
+    pub owner_key: String,
+    pub name: String,
+    pub color: String,
+    pub shape: String,
+    pub token: String,
+    pub version: u32,
+    pub created_at: u64,
+    pub updated_at: u64,
+    pub wasm_bytes: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct StoredBotRecord {
     pub id: String,
@@ -179,6 +193,54 @@ impl BotStorage {
             }
         }
         Ok(loaded)
+    }
+
+
+    pub fn list_all_bot_records(&self) -> Result<Vec<StoredBotSummary>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, owner_key, name, color, shape, token, version, created_at, updated_at FROM bots ORDER BY created_at ASC")
+            .map_err(|err| format!("准备管理员查询失败: {err}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let id: String = row.get(0)?;
+                Ok((
+                    id,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, u32>(6)?,
+                    row.get::<_, u64>(7)?,
+                    row.get::<_, u64>(8)?,
+                ))
+            })
+            .map_err(|err| format!("读取管理员 AI 列表失败: {err}"))?;
+
+        let mut list = Vec::new();
+        for row in rows {
+            let (id, owner_key, name, color, shape, token, version, created_at, updated_at) =
+                row.map_err(|err| format!("解析 AI 列表失败: {err}"))?;
+            let wasm_bytes = fs::metadata(self.wasm_path(&id)).map(|m| m.len()).unwrap_or(0);
+            list.push(StoredBotSummary {
+                id,
+                owner_key,
+                name,
+                color,
+                shape,
+                token,
+                version,
+                created_at,
+                updated_at,
+                wasm_bytes,
+            });
+        }
+        Ok(list)
+    }
+
+    pub fn read_wasm(&self, id: &str) -> Result<Vec<u8>, String> {
+        fs::read(self.wasm_path(id)).map_err(|err| format!("读取 .wasm 失败: {err}"))
     }
 
     fn wasm_path(&self, id: &str) -> PathBuf {

@@ -917,8 +917,8 @@ export class ArenaRenderer {
 
     const snap = this.snapshot;
     if (snap) {
-      const extrap = Math.min(0.11, (now - this.lastSnapshotTime) / 1000);
-      const posAlpha = 1 - Math.exp(-dt * 18);
+      const extrap = Math.min(0.155, (now - this.lastSnapshotTime) / 1000);
+      const posAlpha = 1 - Math.exp(-dt * 14);
       const rAlpha = 1 - Math.exp(-dt * 14);
       const aimAlpha = 1 - Math.exp(-dt * 20);
       for (const bot of snap.bots) {
@@ -1730,7 +1730,7 @@ export class ArenaRenderer {
   }
 
   private drawBullets(ctx: CanvasRenderingContext2D, snap: WorldSnapshot, now: number): void {
-    const extrap = Math.min(0.11, (now - this.lastSnapshotTime) / 1000);
+    const extrap = Math.min(0.155, (now - this.lastSnapshotTime) / 1000);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const b of snap.bullets) {

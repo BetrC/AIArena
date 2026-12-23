@@ -18,7 +18,7 @@ use crate::protocol::{
 use crate::sandbox::WasmBotInstance;
 use crate::storage::unix_now;
 
-pub const ARENA_BUILD_ID: &str = "v4.9-aoe-mobility";
+pub const ARENA_BUILD_ID: &str = "v5.0-admin-6hz";
 
 const MIN_ACTIVE_BOTS: usize = 8;
 const NORMAL_ORB_TARGET: usize = 360;
@@ -207,6 +207,26 @@ pub struct SavedBotLiveState {
     pub weapon: u8,
     pub weapon_ammo: u8,
     pub weapon_ttl: f32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AdminBotLiveState {
+    pub id: String,
+    pub numeric_id: u32,
+    pub alive: bool,
+    pub energy: f32,
+    pub kills: u32,
+    pub deaths: u32,
+    pub assists: u32,
+    pub streak: u32,
+    pub avg_us: f32,
+    pub alive_sec: f32,
+    pub weapon: u8,
+    pub weapon_lv: u8,
+    pub ammo: u8,
+    pub x: f32,
+    pub y: f32,
+    pub error_logs: Vec<BotErrorLog>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -411,6 +431,120 @@ impl ArenaWorld {
             bot.avg_us = 0.0;
         }
         true
+    }
+
+    pub fn current_tick(&self) -> u32 {
+        self.tick
+    }
+
+    pub fn list_admin_live_states(&self) -> HashMap<String, AdminBotLiveState> {
+        self.bots
+            .iter()
+            .filter(|b| !b.is_house)
+            .map(|b| {
+                (
+                    b.id.clone(),
+                    AdminBotLiveState {
+                        id: b.id.clone(),
+                        numeric_id: b.numeric_id,
+                        alive: b.alive,
+                        energy: b.energy,
+                        kills: b.kills,
+                        deaths: b.deaths,
+                        assists: b.assists,
+                        streak: b.kill_streak,
+                        avg_us: b.avg_us,
+                        alive_sec: b.alive_sec,
+                        weapon: b.weapon,
+                        weapon_lv: weapon_level(b.energy),
+                        ammo: b.weapon_ammo,
+                        x: b.x,
+                        y: b.y,
+                        error_logs: b.error_logs.iter().cloned().collect(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    pub fn admin_update_meta(&mut self, id: &str, name: String, color: String, shape: String) -> bool {
+        if let Some(bot) = self.bots.iter_mut().find(|b| b.id == id && !b.is_house) {
+            bot.name = name;
+            bot.color = color;
+            bot.shape = shape;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn admin_respawn_bot(&mut self, id: &str) -> bool {
+        let spawn_pos = self.pick_safe_spawn();
+        if let Some(bot) = self.bots.iter_mut().find(|b| b.id == id && !b.is_house) {
+            bot.alive = true;
+            bot.respawn_timer = 0.0;
+            bot.x = spawn_pos.0;
+            bot.y = spawn_pos.1;
+            bot.vx = 0.0;
+            bot.vy = 0.0;
+            bot.energy = START_ENERGY;
+            bot.recent_peak_energy = START_ENERGY;
+            bot.shield = SHIELD_DURATION;
+            bot.charge = 0.0;
+            bot.fire_cd = 0.0;
+            bot.dash_cd = 0.0;
+            bot.dash_timer = 0.0;
+            bot.weapon = WEAPON_PULSE;
+            bot.weapon_ammo = 0;
+            bot.weapon_ttl = 0.0;
+            bot.kill_streak = 0;
+            bot.combat_grace = 0.0;
+            bot.alive_sec = 0.0;
+            bot.recent_damage_by.clear();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn admin_reset_kda(&mut self, id: &str) -> bool {
+        if let Some(bot) = self.bots.iter_mut().find(|b| b.id == id && !b.is_house) {
+            bot.kills = 0;
+            bot.deaths = 0;
+            bot.assists = 0;
+            bot.kill_streak = 0;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn admin_set_energy(&mut self, id: &str, energy: f32) -> bool {
+        if !energy.is_finite() {
+            return false;
+        }
+        if let Some(bot) = self.bots.iter_mut().find(|b| b.id == id && !b.is_house) {
+            let clamped = energy.max(10.0);
+            bot.energy = clamped;
+            bot.recent_peak_energy = bot.recent_peak_energy.max(clamped);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn admin_give_weapon(&mut self, id: &str, weapon: u8) -> bool {
+        if weapon > WEAPON_PLASMA_NOVA {
+            return false;
+        }
+        if let Some(bot) = self.bots.iter_mut().find(|b| b.id == id && !b.is_house) {
+            bot.weapon = weapon;
+            bot.weapon_ammo = weapon_default_ammo(weapon);
+            bot.weapon_ttl = if weapon == WEAPON_PULSE { 0.0 } else { WEAPON_HOLD_SEC };
+            true
+        } else {
+            false
+        }
     }
 
     pub fn remove_player_bot(&mut self, id: &str) -> bool {
