@@ -1085,11 +1085,11 @@ impl ArenaWorld {
 
                     match w {
                         WEAPON_SHOTGUN => {
-                            bot.energy -= 2.0 * fire_cost_mult;
-                            bot.fire_cd = 0.48 - (lv as f32 - 1.0) * 0.02;
+                            bot.energy -= 2.8 * fire_cost_mult;
+                            bot.fire_cd = 0.62 - (lv as f32 - 1.0) * 0.02;
                             // permanent weapon (no ammo drain)
                             let pellets = [5i32, 6, 7, 9, 11][(lv - 1) as usize];
-                            let dmg = [11.0, 13.0, 15.0, 17.0, 19.0][(lv - 1) as usize];
+                            let dmg = [9.0, 10.5, 12.0, 13.5, 15.0][(lv - 1) as usize];
                             let ttl = [0.50, 0.54, 0.58, 0.63, 0.69][(lv - 1) as usize];
                             let spread = 0.44 + (lv as f32 - 1.0) * 0.04;
                             for i in 0..pellets {
@@ -1125,11 +1125,11 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_RAILGUN => {
-                            bot.energy -= 4.5 * fire_cost_mult;
-                            bot.fire_cd = 0.85 - (lv as f32 - 1.0) * 0.03;
+                            bot.energy -= 5.0 * fire_cost_mult;
+                            bot.fire_cd = 1.05 - (lv as f32 - 1.0) * 0.03;
                             // permanent weapon (no ammo drain)
-                            let dmg = [34.0, 40.0, 46.0, 54.0, 64.0][(lv - 1) as usize];
-                            let pct = [0.06, 0.07, 0.08, 0.095, 0.11][(lv - 1) as usize];
+                            let dmg = [28.0, 33.0, 38.0, 44.0, 50.0][(lv - 1) as usize];
+                            let pct = [0.03, 0.035, 0.04, 0.045, 0.055][(lv - 1) as usize];
                             let bounces = [1u8, 1, 2, 2, 3][(lv - 1) as usize];
                             let mx = bot.x + bot.aim.cos() * (muzzle_dist + 4.0);
                             let my = bot.y + bot.aim.sin() * (muzzle_dist + 4.0);
@@ -1160,12 +1160,12 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_HOMING => {
-                            bot.energy -= 2.2 * fire_cost_mult;
-                            bot.fire_cd = 0.42;
+                            bot.energy -= 3.2 * fire_cost_mult;
+                            bot.fire_cd = 0.68;
                             // permanent weapon (no ammo drain)
-                            let count = [2i32, 2, 3, 4, 5][(lv - 1) as usize];
+                            let count = [1i32, 2, 2, 3, 3][(lv - 1) as usize];
                             let turn = [3.6, 4.2, 4.8, 5.5, 6.2][(lv - 1) as usize];
-                            let dmg = [14.0, 16.0, 18.0, 20.0, 22.0][(lv - 1) as usize];
+                            let dmg = [12.0, 12.0, 14.0, 14.0, 16.0][(lv - 1) as usize];
                             for i in 0..count {
                                 let frac = (i as f32) / ((count - 1).max(1) as f32) - 0.5;
                                 let ang = bot.aim + frac * 0.65;
@@ -1197,11 +1197,11 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_NOVA => {
-                            bot.energy -= 3.0 * fire_cost_mult;
-                            bot.fire_cd = 0.60;
+                            bot.energy -= 3.8 * fire_cost_mult;
+                            bot.fire_cd = 0.88;
                             // permanent weapon (no ammo drain)
                             let aoe = [115.0, 135.0, 160.0, 190.0, 225.0][(lv - 1) as usize];
-                            let dmg = [28.0, 33.0, 39.0, 46.0, 54.0][(lv - 1) as usize];
+                            let dmg = [18.0, 21.0, 24.0, 28.0, 32.0][(lv - 1) as usize];
                             let mx = bot.x + bot.aim.cos() * muzzle_dist;
                             let my = bot.y + bot.aim.sin() * muzzle_dist;
                             let mut b = make_bullet(
@@ -1231,12 +1231,12 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_BOOMERANG => {
-                            bot.energy -= 2.0 * fire_cost_mult;
-                            bot.fire_cd = 0.50;
+                            bot.energy -= 2.8 * fire_cost_mult;
+                            bot.fire_cd = 0.72;
                             // permanent weapon (no ammo drain)
-                            let count = [1i32, 1, 2, 2, 3][(lv - 1) as usize];
+                            let count = [1i32, 1, 2, 2, 2][(lv - 1) as usize];
                             let rad = [14.0, 17.0, 20.0, 24.0, 28.0][(lv - 1) as usize];
-                            let dmg = [20.0, 24.0, 28.0, 33.0, 38.0][(lv - 1) as usize];
+                            let dmg = [16.0, 19.0, 17.0, 20.0, 23.0][(lv - 1) as usize];
                             for i in 0..count {
                                 let frac = if count > 1 {
                                     (i as f32) / ((count - 1) as f32) - 0.5
@@ -1273,8 +1273,8 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_CLUSTER => {
-                            bot.energy -= 2.8 * fire_cost_mult;
-                            bot.fire_cd = 0.58;
+                            bot.energy -= 3.5 * fire_cost_mult;
+                            bot.fire_cd = 0.85;
                             // permanent weapon (no ammo drain)
                             let shards = [6u8, 8, 10, 13, 16][(lv - 1) as usize];
                             let dmg = [22.0, 26.0, 30.0, 35.0, 40.0][(lv - 1) as usize];
@@ -1307,12 +1307,12 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_ARC => {
-                            bot.energy -= 2.2 * fire_cost_mult;
-                            bot.fire_cd = 0.44;
+                            bot.energy -= 3.2 * fire_cost_mult;
+                            bot.fire_cd = 0.68;
                             // permanent weapon (no ammo drain)
-                            let jumps = [2u8, 3, 4, 5, 6][(lv - 1) as usize];
-                            let range = [260.0, 300.0, 350.0, 410.0, 480.0][(lv - 1) as usize];
-                            let dmg = [20.0, 24.0, 28.0, 33.0, 39.0][(lv - 1) as usize];
+                            let jumps = [2u8, 2, 3, 4, 4][(lv - 1) as usize];
+                            let range = [240.0, 280.0, 320.0, 365.0, 410.0][(lv - 1) as usize];
+                            let dmg = [16.0, 19.0, 22.0, 25.0, 29.0][(lv - 1) as usize];
                             let mx = bot.x + bot.aim.cos() * muzzle_dist;
                             let my = bot.y + bot.aim.sin() * muzzle_dist;
                             let mut b = make_bullet(
@@ -1343,12 +1343,12 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_PIERCER => {
-                            bot.energy -= 2.8 * fire_cost_mult;
-                            bot.fire_cd = 0.55;
+                            bot.energy -= 3.6 * fire_cost_mult;
+                            bot.fire_cd = 0.78;
                             // permanent weapon (no ammo drain)
                             let pierce = [2u8, 3, 4, 6, 99][(lv - 1) as usize];
-                            let pct = [0.04, 0.05, 0.06, 0.075, 0.09][(lv - 1) as usize];
-                            let dmg = [26.0, 31.0, 36.0, 42.0, 50.0][(lv - 1) as usize];
+                            let pct = [0.025, 0.03, 0.035, 0.04, 0.045][(lv - 1) as usize];
+                            let dmg = [22.0, 26.0, 30.0, 34.0, 39.0][(lv - 1) as usize];
                             let mx = bot.x + bot.aim.cos() * muzzle_dist;
                             let my = bot.y + bot.aim.sin() * muzzle_dist;
                             let mut b = make_bullet(
@@ -1380,19 +1380,19 @@ impl ArenaWorld {
                         }
                         WEAPON_EMP => {
                             bot.energy -= 5.5 * fire_cost_mult;
-                            bot.fire_cd = 1.25;
+                            bot.fire_cd = 1.40;
                             // permanent weapon (no ammo drain)
                             let emp_r = [160.0, 190.0, 225.0, 260.0, 300.0][(lv - 1) as usize];
-                            let dmg = [24.0, 29.0, 35.0, 42.0, 50.0][(lv - 1) as usize];
+                            let dmg = [18.0, 22.0, 26.0, 31.0, 36.0][(lv - 1) as usize];
                             emp_blasts.push((bot.id.clone(), bot.x, bot.y, emp_r, dmg));
                         }
                         WEAPON_RICOCHET => {
-                            bot.energy -= 1.8 * fire_cost_mult;
-                            bot.fire_cd = 0.42;
+                            bot.energy -= 2.6 * fire_cost_mult;
+                            bot.fire_cd = 0.66;
                             // permanent weapon (no ammo drain)
-                            let count = [1i32, 1, 2, 2, 3][(lv - 1) as usize];
-                            let bounces = [3u8, 4, 5, 6, 8][(lv - 1) as usize];
-                            let dmg = [18.0, 21.0, 24.0, 28.0, 32.0][(lv - 1) as usize];
+                            let count = [1i32, 1, 2, 2, 2][(lv - 1) as usize];
+                            let bounces = [3u8, 4, 5, 6, 7][(lv - 1) as usize];
+                            let dmg = [15.0, 18.0, 17.0, 20.0, 23.0][(lv - 1) as usize];
                             for i in 0..count {
                                 let frac = if count > 1 {
                                     (i as f32) / ((count - 1) as f32) - 0.5
@@ -1428,11 +1428,11 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_MINIGUN => {
-                            bot.energy -= 0.7 * fire_cost_mult;
-                            bot.fire_cd = [0.095, 0.085, 0.075, 0.065, 0.055][(lv - 1) as usize];
+                            bot.energy -= 0.9 * fire_cost_mult;
+                            bot.fire_cd = [0.13, 0.12, 0.11, 0.10, 0.09][(lv - 1) as usize];
                             // permanent weapon (no ammo drain)
                             let barrels = [1i32, 1, 2, 2, 3][(lv - 1) as usize];
-                            let dmg = [10.0, 11.5, 11.5, 13.0, 13.5][(lv - 1) as usize];
+                            let dmg = [7.5, 8.0, 8.5, 9.0, 9.5][(lv - 1) as usize];
                             let perp_x = -bot.aim.sin();
                             let perp_y = bot.aim.cos();
                             for i in 0..barrels {
@@ -1469,12 +1469,12 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_MINE => {
-                            bot.energy -= 3.2 * fire_cost_mult;
-                            bot.fire_cd = 0.75;
+                            bot.energy -= 3.6 * fire_cost_mult;
+                            bot.fire_cd = 0.95;
                             // permanent weapon (no ammo drain)
-                            let count = [1i32, 1, 2, 2, 3][(lv - 1) as usize];
+                            let count = [1i32, 1, 1, 2, 2][(lv - 1) as usize];
                             let aoe = [85.0, 100.0, 118.0, 138.0, 160.0][(lv - 1) as usize];
-                            let dmg = [32.0, 38.0, 44.0, 52.0, 62.0][(lv - 1) as usize];
+                            let dmg = [26.0, 30.0, 35.0, 34.0, 40.0][(lv - 1) as usize];
                             for i in 0..count {
                                 let frac = if count > 1 {
                                     (i as f32) / ((count - 1) as f32) - 0.5
@@ -1511,8 +1511,8 @@ impl ArenaWorld {
                             });
                         }
                         WEAPON_VORTEX => {
-                            bot.energy -= 6.5 * fire_cost_mult;
-                            bot.fire_cd = 1.65;
+                            bot.energy -= 6.8 * fire_cost_mult;
+                            bot.fire_cd = 1.85;
                             // permanent weapon (no ammo drain)
                             let vr = [220.0, 260.0, 305.0, 355.0, 410.0][(lv - 1) as usize];
                             let vdur = [2.4, 2.8, 3.2, 3.7, 4.2][(lv - 1) as usize];
@@ -1550,7 +1550,7 @@ impl ArenaWorld {
                             bot.fire_cd = 0.62;
                             // permanent weapon (no ammo drain)
                             let count = [1i32, 1, 1, 2, 2][(lv - 1) as usize];
-                            let ratio = [0.30, 0.35, 0.40, 0.45, 0.50][(lv - 1) as usize];
+                            let ratio = [0.25, 0.30, 0.35, 0.40, 0.45][(lv - 1) as usize];
                             let dmg = [15.0, 18.0, 21.0, 18.0, 21.0][(lv - 1) as usize];
                             for i in 0..count {
                                 let frac = if count > 1 {
@@ -1588,10 +1588,10 @@ impl ArenaWorld {
                         }
                         WEAPON_MORTAR => {
                             bot.energy -= 5.8 * fire_cost_mult;
-                            bot.fire_cd = 1.35;
+                            bot.fire_cd = 1.45;
                             // permanent weapon (no ammo drain)
                             let aoe = [150.0, 170.0, 190.0, 210.0, 230.0][(lv - 1) as usize];
-                            let dmg = [34.0, 41.0, 48.0, 55.0, 62.0][(lv - 1) as usize];
+                            let dmg = [28.0, 34.0, 40.0, 46.0, 52.0][(lv - 1) as usize];
                             let mx = bot.x + bot.aim.cos() * muzzle_dist;
                             let my = bot.y + bot.aim.sin() * muzzle_dist;
                             let mut b = make_bullet(
@@ -1622,18 +1622,18 @@ impl ArenaWorld {
                         }
                         WEAPON_SHOCKWAVE => {
                             bot.energy -= 4.8 * fire_cost_mult;
-                            bot.fire_cd = 1.15;
+                            bot.fire_cd = 1.25;
                             // permanent weapon (no ammo drain)
                             let sr = [150.0, 168.0, 186.0, 205.0, 225.0][(lv - 1) as usize];
-                            let dmg = [18.0, 22.0, 27.0, 31.0, 36.0][(lv - 1) as usize];
+                            let dmg = [15.0, 18.0, 22.0, 26.0, 30.0][(lv - 1) as usize];
                             shockwave_blasts.push((bot.id.clone(), bot.x, bot.y, sr, dmg));
                         }
                         WEAPON_PLASMA_NOVA => {
                             bot.energy -= 5.5 * fire_cost_mult;
-                            bot.fire_cd = 1.35;
+                            bot.fire_cd = 1.45;
                             // permanent weapon (no ammo drain)
                             let pr = [120.0, 134.0, 148.0, 162.0, 175.0][(lv - 1) as usize];
-                            let dps = [18.0, 21.0, 25.0, 28.0, 32.0][(lv - 1) as usize];
+                            let dps = [15.0, 18.0, 21.0, 24.0, 27.0][(lv - 1) as usize];
                             let direct = [10.0, 12.0, 14.0, 16.0, 18.0][(lv - 1) as usize];
                             let mx = bot.x + bot.aim.cos() * muzzle_dist;
                             let my = bot.y + bot.aim.sin() * muzzle_dist;
@@ -2536,7 +2536,7 @@ impl ArenaWorld {
                         bullet.owner_id.clone(),
                         bot.x,
                         bot.y,
-                        (total_dmg * bullet.siphon_ratio).min(18.0),
+                        (total_dmg * bullet.siphon_ratio).min(14.0),
                     ));
                 }
                 if bullet.chain_jumps > 0 {
@@ -2574,7 +2574,7 @@ impl ArenaWorld {
                     let push_r = hit_r + 3.0;
                     bullet.x = (bot.x + nx * push_r).clamp(8.0, ARENA_SIZE - 8.0);
                     bullet.y = (bot.y + ny * push_r).clamp(8.0, ARENA_SIZE - 8.0);
-                    bullet.damage = (bullet.damage * 1.15).min(90.0);
+                    bullet.damage = (bullet.damage * 1.12).min(60.0);
                     bullet.hit_ids.clear();
                     bullet.hit_ids.push(bot.id.clone());
                     events.push(ArenaEvent::Bounce {
@@ -2764,7 +2764,7 @@ impl ArenaWorld {
                         apply_bot_damage(
                             bot,
                             &v.owner_id,
-                            v.dps * 0.25,
+                            v.dps * 0.25 * (if v.kind == 0 { 0.9 + 0.9 * (1.0 - (d2.sqrt() / v.r).clamp(0.0, 1.0)) } else { 1.0 }),
                             bot.x,
                             bot.y,
                             col,
