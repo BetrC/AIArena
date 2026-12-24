@@ -266,6 +266,9 @@ export class WireV4Decoder {
           kills: 0,
           deaths: 0,
           assists: 0,
+          kills_1h: 0,
+          deaths_1h: 0,
+          assists_1h: 0,
           streak: 0,
           avg_us: 0,
           alive_sec: 0,
@@ -334,6 +337,12 @@ export class WireV4Decoder {
         o += 2;
         bot.alive_sec = dv.getUint32(o, true);
         o += 4;
+        bot.kills_1h = dv.getUint16(o, true);
+        o += 2;
+        bot.deaths_1h = dv.getUint16(o, true);
+        o += 2;
+        bot.assists_1h = dv.getUint16(o, true);
+        o += 2;
       }
     }
 
@@ -374,6 +383,12 @@ export class WireV4Decoder {
       o += 2;
       bot.alive_sec = dv.getUint32(o, true);
       o += 4;
+      bot.kills_1h = dv.getUint16(o, true);
+      o += 2;
+      bot.deaths_1h = dv.getUint16(o, true);
+      o += 2;
+      bot.assists_1h = dv.getUint16(o, true);
+      o += 2;
     }
 
     // 6. Bullet spawns / updates / despawns

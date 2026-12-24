@@ -264,6 +264,12 @@ pub struct BotSnapshot {
     pub kills: u32,
     pub deaths: u32,
     pub assists: u32,
+    #[serde(default)]
+    pub kills_1h: u32,
+    #[serde(default)]
+    pub deaths_1h: u32,
+    #[serde(default)]
+    pub assists_1h: u32,
     pub streak: u32,
     pub avg_us: f32,
     pub alive_sec: f32,

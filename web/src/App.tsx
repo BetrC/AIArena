@@ -389,7 +389,11 @@ export function App() {
     const source = snapshot.bots.length > 0 ? snapshot.bots : snapshot.leaderboard;
     return [...source].sort((a, b) => {
       if (leaderboardMode === 'kills') {
-        return b.kills - a.kills || b.energy - a.energy || b.assists - a.assists;
+        const ak = a.kills_1h ?? a.kills;
+        const bk = b.kills_1h ?? b.kills;
+        const aa = a.assists_1h ?? a.assists;
+        const ba = b.assists_1h ?? b.assists;
+        return bk - ak || b.energy - a.energy || ba - aa;
       }
       return b.energy - a.energy || b.kills - a.kills;
     });
@@ -465,12 +469,21 @@ export function App() {
             </span>
           )}
         </span>
-        <span className="w-14 text-right text-[11px] font-mono text-slate-300">
-          <span className="text-emerald-300">{entry.kills}</span>
+        <span
+          className="w-14 text-right text-[11px] font-mono text-slate-300"
+          title={leaderboardMode === 'kills' ? '最近 1 小时 K / D / A' : '累计 K / D / A'}
+        >
+          <span className="text-emerald-300">
+            {leaderboardMode === 'kills' ? (entry.kills_1h ?? entry.kills) : entry.kills}
+          </span>
           <span className="text-slate-600">/</span>
-          <span className="text-rose-300">{entry.deaths}</span>
+          <span className="text-rose-300">
+            {leaderboardMode === 'kills' ? (entry.deaths_1h ?? entry.deaths) : entry.deaths}
+          </span>
           <span className="text-slate-600">/</span>
-          <span className="text-sky-300">{entry.assists}</span>
+          <span className="text-sky-300">
+            {leaderboardMode === 'kills' ? (entry.assists_1h ?? entry.assists) : entry.assists}
+          </span>
         </span>
         <span
           className={`w-12 text-right text-[10px] font-mono ${usColorClass(entry.avg_us)}`}
@@ -487,7 +500,7 @@ export function App() {
                 : 'text-cyan-300'
           }`}
         >
-          {leaderboardMode === 'kills' ? entry.kills : Math.round(entry.energy)}
+          {leaderboardMode === 'kills' ? (entry.kills_1h ?? entry.kills) : Math.round(entry.energy)}
         </span>
       </button>
     );
@@ -574,13 +587,13 @@ export function App() {
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  击杀榜
+                  1h击杀
                 </button>
               </div>
               {!leaderboardOpen && topTenBots[0] && (
                 <span className="text-[11px] text-slate-300 truncate ml-1">
                   #1 <b className={leaderboardMode === 'kills' ? 'text-emerald-300' : 'text-cyan-300'}>{topTenBots[0].name}</b> (
-                  {leaderboardMode === 'kills' ? `${topTenBots[0].kills}杀` : Math.round(topTenBots[0].energy)})
+                  {leaderboardMode === 'kills' ? `${topTenBots[0].kills_1h ?? topTenBots[0].kills}杀/1h` : Math.round(topTenBots[0].energy)})
                 </span>
               )}
             </div>
@@ -589,7 +602,7 @@ export function App() {
                 <>
                   <span className="w-14 text-right">K/D/A</span>
                   <span className="w-12 text-right">耗时</span>
-                  <span className="w-10 text-right">{leaderboardMode === 'kills' ? '击杀' : '能量'}</span>
+                  <span className="w-10 text-right">{leaderboardMode === 'kills' ? '1h杀' : '能量'}</span>
                 </>
               )}
               {leaderboardOpen ? (

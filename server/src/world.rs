@@ -130,6 +130,9 @@ struct ArenaBot {
     kills: u32,
     deaths: u32,
     assists: u32,
+    kill_times: VecDeque<u64>,
+    death_times: VecDeque<u64>,
+    assist_times: VecDeque<u64>,
     kill_streak: u32,
     combat_grace: f32,
     avg_us: f32,
@@ -219,6 +222,12 @@ pub struct SavedBotLiveState {
     pub kills: u32,
     pub deaths: u32,
     pub assists: u32,
+    #[serde(default)]
+    pub kill_times: Vec<u64>,
+    #[serde(default)]
+    pub death_times: Vec<u64>,
+    #[serde(default)]
+    pub assist_times: Vec<u64>,
     #[serde(default)]
     pub kill_streak: u32,
     pub alive_sec: f32,
@@ -353,6 +362,9 @@ impl ArenaWorld {
                     kills: b.kills,
                     deaths: b.deaths,
                     assists: b.assists,
+                    kill_times: b.kill_times.iter().copied().collect(),
+                    death_times: b.death_times.iter().copied().collect(),
+                    assist_times: b.assist_times.iter().copied().collect(),
                     kill_streak: b.kill_streak,
                     alive_sec: b.alive_sec,
                     weapon: b.weapon,
@@ -376,9 +388,13 @@ impl ArenaWorld {
                 bot.y = saved.y.clamp(40.0, ARENA_SIZE - 40.0);
                 bot.energy = saved.energy.max(1.0);
                 bot.recent_peak_energy = saved.recent_peak_energy.max(bot.energy);
+                let cutoff = unix_now().saturating_sub(3600);
                 bot.kills = saved.kills;
                 bot.deaths = saved.deaths;
                 bot.assists = saved.assists;
+                bot.kill_times = saved.kill_times.iter().copied().filter(|&t| t >= cutoff).collect();
+                bot.death_times = saved.death_times.iter().copied().filter(|&t| t >= cutoff).collect();
+                bot.assist_times = saved.assist_times.iter().copied().filter(|&t| t >= cutoff).collect();
                 bot.kill_streak = saved.kill_streak;
                 bot.combat_grace = 0.0;
                 bot.alive_sec = saved.alive_sec;
@@ -442,6 +458,9 @@ impl ArenaWorld {
             kills: 0,
             deaths: 0,
             assists: 0,
+            kill_times: VecDeque::new(),
+            death_times: VecDeque::new(),
+            assist_times: VecDeque::new(),
             kill_streak: 0,
             combat_grace: 0.0,
             avg_us: 0.0,
@@ -513,24 +532,30 @@ impl ArenaWorld {
     }
 
     pub fn export_daily_kill_top10(&self) -> Vec<LeaderboardEntry> {
+        let cutoff = unix_now().saturating_sub(3600);
         let mut entries: Vec<LeaderboardEntry> = self
             .bots
             .iter()
             .filter(|b| !b.is_house)
-            .map(|b| LeaderboardEntry {
-                id: b.id.clone(),
-                name: b.name.clone(),
-                color: b.color.clone(),
-                shape: b.shape.clone(),
-                energy: b.energy,
-                kills: b.kills,
-                deaths: b.deaths,
-                assists: b.assists,
-                streak: b.kill_streak,
-                avg_us: b.avg_us,
-                alive_sec: b.alive_sec,
-                is_house: b.is_house,
-                version: b.version,
+            .map(|b| {
+                let k1 = b.kill_times.iter().filter(|&&t| t >= cutoff).count() as u32;
+                let d1 = b.death_times.iter().filter(|&&t| t >= cutoff).count() as u32;
+                let a1 = b.assist_times.iter().filter(|&&t| t >= cutoff).count() as u32;
+                LeaderboardEntry {
+                    id: b.id.clone(),
+                    name: b.name.clone(),
+                    color: b.color.clone(),
+                    shape: b.shape.clone(),
+                    energy: b.energy,
+                    kills: k1,
+                    deaths: d1,
+                    assists: a1,
+                    streak: b.kill_streak,
+                    avg_us: b.avg_us,
+                    alive_sec: b.alive_sec,
+                    is_house: b.is_house,
+                    version: b.version,
+                }
             })
             .collect();
         entries.sort_by(|a, b| {
@@ -586,6 +611,9 @@ impl ArenaWorld {
             b.kills = 0;
             b.deaths = 0;
             b.assists = 0;
+            b.kill_times.clear();
+            b.death_times.clear();
+            b.assist_times.clear();
             b.kill_streak = 0;
             b.combat_grace = 0.0;
             b.alive_sec = 0.0;
@@ -694,6 +722,9 @@ impl ArenaWorld {
             bot.kills = 0;
             bot.deaths = 0;
             bot.assists = 0;
+            bot.kill_times.clear();
+            bot.death_times.clear();
+            bot.assist_times.clear();
             bot.kill_streak = 0;
             true
         } else {
@@ -2992,9 +3023,11 @@ impl ArenaWorld {
         }
 
         // Apply direct kill energy rewards + streak snowball + shutdown bounty + combat tax-free grace
+        let now_sec_kda = unix_now();
         for (killer_id, direct_reward, shutdown_bonus) in kill_credits {
             if let Some(killer) = self.bots.iter_mut().find(|b| b.id == killer_id) {
                 killer.kills += 1;
+                killer.kill_times.push_back(now_sec_kda);
                 if killer.alive {
                     killer.kill_streak += 1;
                     killer.combat_grace = COMBAT_GRACE_SEC;
@@ -3015,6 +3048,7 @@ impl ArenaWorld {
         for assister_id in assist_credits {
             if let Some(assister) = self.bots.iter_mut().find(|b| b.id == assister_id) {
                 assister.assists += 1;
+                assister.assist_times.push_back(now_sec_kda);
                 if assister.alive {
                     assister.combat_grace = COMBAT_GRACE_SEC;
                     assister.energy += ASSIST_ENERGY_REWARD;
@@ -3172,6 +3206,20 @@ impl ArenaWorld {
         let top_leader_id = leaderboard.first().map(|e| e.id.clone());
         leaderboard.truncate(10);
 
+        let hourly_cutoff = now_sec_kda.saturating_sub(3600);
+        if self.tick % 20 == 0 {
+            for b in &mut self.bots {
+                while b.kill_times.front().is_some_and(|&t| t < hourly_cutoff) {
+                    b.kill_times.pop_front();
+                }
+                while b.death_times.front().is_some_and(|&t| t < hourly_cutoff) {
+                    b.death_times.pop_front();
+                }
+                while b.assist_times.front().is_some_and(|&t| t < hourly_cutoff) {
+                    b.assist_times.pop_front();
+                }
+            }
+        }
         let player_count = self.bots.iter().filter(|b| !b.is_house).count();
         let bots = self
             .bots
@@ -3217,6 +3265,9 @@ impl ArenaWorld {
                     kills: b.kills,
                     deaths: b.deaths,
                     assists: b.assists,
+                    kills_1h: b.kill_times.len() as u32,
+                    deaths_1h: b.death_times.len() as u32,
+                    assists_1h: b.assist_times.len() as u32,
                     streak: b.kill_streak,
                     avg_us: b.avg_us,
                     alive_sec: b.alive_sec,
@@ -3560,6 +3611,9 @@ impl ArenaWorld {
                     kills: 0,
                     deaths: 0,
                     assists: 0,
+                    kill_times: VecDeque::new(),
+                    death_times: VecDeque::new(),
+                    assist_times: VecDeque::new(),
                     kill_streak: 0,
                     combat_grace: 0.0,
                     avg_us: 0.0,
@@ -4012,6 +4066,7 @@ fn apply_bot_damage(
         let victim_streak = bot.kill_streak;
         bot.alive = false;
         bot.deaths += 1;
+        bot.death_times.push_back(unix_now());
         bot.kill_streak = 0;
         bot.combat_grace = 0.0;
         bot.charge = 0.0;

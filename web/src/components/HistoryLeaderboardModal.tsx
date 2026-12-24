@@ -175,7 +175,7 @@ export function HistoryLeaderboardModal({ open, onClose }: Props) {
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      <Skull className="w-3.5 h-3.5" /> 击杀榜
+                      <Skull className="w-3.5 h-3.5" /> 1h击杀榜
                     </button>
                   </div>
                   <span>
@@ -193,7 +193,7 @@ export function HistoryLeaderboardModal({ open, onClose }: Props) {
                   <span>战机名称</span>
                   <span className="text-right">K / D / A</span>
                   <span className="text-right">耗时</span>
-                  <span className="text-right">{boardMode === 'kills' ? '总击杀' : '最终能量'}</span>
+                  <span className="text-right">{boardMode === 'kills' ? '1h击杀' : '最终能量'}</span>
                 </div>
                 <div className="divide-y divide-slate-800/60">
                   {activeRows.map((entry, idx) => {
