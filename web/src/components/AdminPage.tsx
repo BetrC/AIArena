@@ -82,7 +82,26 @@ interface AdminOverview {
   bots: AdminBotRow[];
 }
 
-type SortKey = 'energy' | 'kills' | 'avg_us' | 'created_at' | 'owner';
+type SortKey = 'energy' | 'kills' | 'avg_us' | 'updated_at' | 'owner';
+
+function formatDeployTime(unixSec: number, includeYear = false): string {
+  if (!unixSec || !Number.isFinite(unixSec)) return '-';
+  const d = new Date(unixSec * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const date = includeYear
+    ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    : `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatRelativeTime(unixSec: number): string {
+  if (!unixSec || !Number.isFinite(unixSec)) return '';
+  const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
+  if (diff < 60) return '刚刚';
+  if (diff < 3600) return `${Math.floor(diff / 60)}分钟前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}小时前`;
+  return `${Math.floor(diff / 86400)}天前`;
+}
 
 export function AdminPage() {
   const [token, setToken] = useState<string>(() => localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) || '');
@@ -205,8 +224,8 @@ export function AdminPage() {
           return b.kills - a.kills || b.energy - a.energy;
         case 'avg_us':
           return b.avg_us - a.avg_us;
-        case 'created_at':
-          return b.created_at - a.created_at;
+        case 'updated_at':
+          return (b.updated_at || b.created_at) - (a.updated_at || a.created_at);
         case 'owner':
           return b.owner_bot_count - a.owner_bot_count || a.owner_key.localeCompare(b.owner_key) || b.energy - a.energy;
         case 'energy':
@@ -510,7 +529,7 @@ export function AdminPage() {
             <option value="energy">按能量排序</option>
             <option value="kills">按击杀排序</option>
             <option value="avg_us">按耗时排序</option>
-            <option value="created_at">按最新投放</option>
+            <option value="updated_at">按最后投放</option>
             <option value="owner">按归属聚合（查多开）</option>
           </select>
         </div>
@@ -598,6 +617,7 @@ export function AdminPage() {
                 <th className="p-2.5 text-right">能量 / 武器</th>
                 <th className="p-2.5 text-right">K / D / A</th>
                 <th className="p-2.5 text-right">耗时 / 体积</th>
+                <th className="p-2.5 text-right">最后投放</th>
                 <th className="p-2.5 text-right">操作</th>
               </tr>
             </thead>
@@ -607,6 +627,7 @@ export function AdminPage() {
                 const wMeta = WEAPON_META[bot.weapon] ?? WEAPON_META[0];
                 const hasErr = bot.error_logs.length > 0;
                 const errOpen = expandedErrors.has(bot.id);
+                const lastDeployAt = bot.updated_at || bot.created_at;
                 return (
                   <tr key={bot.id} className="hover:bg-slate-900/50 transition align-top">
                     <td className="p-2.5">
@@ -736,6 +757,19 @@ export function AdminPage() {
                     <td className="p-2.5 text-right font-mono whitespace-nowrap text-slate-300">
                       <div>{Math.round(bot.avg_us)}µs</div>
                       <div className="text-[10px] text-slate-500">{(bot.wasm_bytes / 1024).toFixed(1)} KB</div>
+                    </td>
+                    <td
+                      className="p-2.5 text-right font-mono whitespace-nowrap text-slate-300"
+                      title={
+                        bot.created_at && lastDeployAt > bot.created_at
+                          ? `最后投放: ${formatDeployTime(lastDeployAt, true)}\n首次投放: ${formatDeployTime(bot.created_at, true)}`
+                          : `最后投放: ${formatDeployTime(lastDeployAt, true)}`
+                      }
+                    >
+                      <div className="text-slate-200">{formatDeployTime(lastDeployAt)}</div>
+                      <div className="text-[10px] text-slate-500">
+                        {formatRelativeTime(lastDeployAt)} · v{bot.version}
+                      </div>
                     </td>
                     <td className="p-2.5 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
