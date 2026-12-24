@@ -43,6 +43,7 @@ export interface BotSnapshot {
   kills_1h?: number;
   deaths_1h?: number;
   assists_1h?: number;
+  damage_1h?: number;
   streak?: number;
   avg_us: number;
   alive_sec: number;
@@ -151,6 +152,7 @@ export interface LeaderboardEntry {
   kills_1h?: number;
   deaths_1h?: number;
   assists_1h?: number;
+  damage_1h?: number;
   streak?: number;
   avg_us: number;
   alive_sec: number;

@@ -133,6 +133,8 @@ struct ArenaBot {
     kill_times: VecDeque<u64>,
     death_times: VecDeque<u64>,
     assist_times: VecDeque<u64>,
+    damage_buckets: VecDeque<(u64, f32)>,
+    damage_1h_total: f32,
     kill_streak: u32,
     combat_grace: f32,
     avg_us: f32,
@@ -211,6 +213,27 @@ enum AirdropPhase {
     Landed { x: f32, y: f32, hp: f32, ttl: f32 },
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct WeaponStatTracker {
+    total_damage: f64,
+    total_hits: u64,
+    total_kills: u64,
+    total_shots: u64,
+    equip_sec: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AdminWeaponStat {
+    pub weapon_id: u8,
+    pub total_damage: f64,
+    pub total_hits: u64,
+    pub total_kills: u64,
+    pub total_shots: u64,
+    pub equip_sec: f64,
+    pub real_dps: f64,
+    pub avg_hit_damage: f64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedBotLiveState {
     pub id: String,
@@ -228,6 +251,8 @@ pub struct SavedBotLiveState {
     pub death_times: Vec<u64>,
     #[serde(default)]
     pub assist_times: Vec<u64>,
+    #[serde(default)]
+    pub damage_buckets: Vec<(u64, f32)>,
     #[serde(default)]
     pub kill_streak: u32,
     pub alive_sec: f32,
@@ -302,6 +327,7 @@ pub struct ArenaWorld {
     vortices: Vec<VortexField>,
     orbs: Vec<EnergyOrb>,
     weapon_pickups: Vec<WeaponPickup>,
+    weapon_stats: [WeaponStatTracker; 18],
 }
 
 impl ArenaWorld {
@@ -325,6 +351,7 @@ impl ArenaWorld {
             vortices: Vec::new(),
             orbs: Vec::new(),
             weapon_pickups: Vec::new(),
+            weapon_stats: [WeaponStatTracker::default(); 18],
         };
         world.seed_initial_orbs();
         world.rebalance_house_bots();
@@ -365,6 +392,7 @@ impl ArenaWorld {
                     kill_times: b.kill_times.iter().copied().collect(),
                     death_times: b.death_times.iter().copied().collect(),
                     assist_times: b.assist_times.iter().copied().collect(),
+                    damage_buckets: b.damage_buckets.iter().copied().collect(),
                     kill_streak: b.kill_streak,
                     alive_sec: b.alive_sec,
                     weapon: b.weapon,
@@ -395,6 +423,8 @@ impl ArenaWorld {
                 bot.kill_times = saved.kill_times.iter().copied().filter(|&t| t >= cutoff).collect();
                 bot.death_times = saved.death_times.iter().copied().filter(|&t| t >= cutoff).collect();
                 bot.assist_times = saved.assist_times.iter().copied().filter(|&t| t >= cutoff).collect();
+                bot.damage_buckets = saved.damage_buckets.iter().copied().filter(|&(t, _)| t >= cutoff).collect();
+                bot.damage_1h_total = bot.damage_buckets.iter().map(|(_, d)| *d).sum();
                 bot.kill_streak = saved.kill_streak;
                 bot.combat_grace = 0.0;
                 bot.alive_sec = saved.alive_sec;
@@ -461,6 +491,8 @@ impl ArenaWorld {
             kill_times: VecDeque::new(),
             death_times: VecDeque::new(),
             assist_times: VecDeque::new(),
+            damage_buckets: VecDeque::new(),
+            damage_1h_total: 0.0,
             kill_streak: 0,
             combat_grace: 0.0,
             avg_us: 0.0,
@@ -519,6 +551,7 @@ impl ArenaWorld {
                 alive_sec: b.alive_sec,
                 is_house: b.is_house,
                 version: b.version,
+                damage_1h: b.damage_1h_total.round().max(0.0) as u32,
             })
             .collect();
         entries.sort_by(|a, b| {
@@ -555,6 +588,7 @@ impl ArenaWorld {
                     alive_sec: b.alive_sec,
                     is_house: b.is_house,
                     version: b.version,
+                    damage_1h: b.damage_1h_total.round().max(0.0) as u32,
                 }
             })
             .collect();
@@ -567,6 +601,80 @@ impl ArenaWorld {
         });
         entries.truncate(10);
         entries
+    }
+
+    pub fn export_daily_damage_top10(&self) -> Vec<LeaderboardEntry> {
+        let cutoff = unix_now().saturating_sub(3600);
+        let mut entries: Vec<LeaderboardEntry> = self
+            .bots
+            .iter()
+            .filter(|b| !b.is_house)
+            .map(|b| {
+                let k1 = b.kill_times.iter().filter(|&&t| t >= cutoff).count() as u32;
+                let d1 = b.death_times.iter().filter(|&&t| t >= cutoff).count() as u32;
+                let a1 = b.assist_times.iter().filter(|&&t| t >= cutoff).count() as u32;
+                let dmg1: f32 = b
+                    .damage_buckets
+                    .iter()
+                    .filter(|&&(t, _)| t >= cutoff)
+                    .map(|&(_, d)| d)
+                    .sum();
+                LeaderboardEntry {
+                    id: b.id.clone(),
+                    name: b.name.clone(),
+                    color: b.color.clone(),
+                    shape: b.shape.clone(),
+                    energy: b.energy,
+                    kills: k1,
+                    deaths: d1,
+                    assists: a1,
+                    streak: b.kill_streak,
+                    avg_us: b.avg_us,
+                    alive_sec: b.alive_sec,
+                    is_house: b.is_house,
+                    version: b.version,
+                    damage_1h: dmg1.round().max(0.0) as u32,
+                }
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            b.damage_1h
+                .cmp(&a.damage_1h)
+                .then_with(|| b.kills.cmp(&a.kills))
+                .then_with(|| b.energy.total_cmp(&a.energy))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        entries.truncate(10);
+        entries
+    }
+
+    pub fn list_admin_weapon_stats(&self) -> Vec<AdminWeaponStat> {
+        self.weapon_stats
+            .iter()
+            .enumerate()
+            .map(|(wid, st)| {
+                let real_dps = if st.equip_sec > 1.0 {
+                    st.total_damage / st.equip_sec
+                } else {
+                    0.0
+                };
+                let avg_hit_damage = if st.total_hits > 0 {
+                    st.total_damage / (st.total_hits as f64)
+                } else {
+                    0.0
+                };
+                AdminWeaponStat {
+                    weapon_id: wid as u8,
+                    total_damage: st.total_damage,
+                    total_hits: st.total_hits,
+                    total_kills: st.total_kills,
+                    total_shots: st.total_shots,
+                    equip_sec: st.equip_sec,
+                    real_dps,
+                    avg_hit_damage,
+                }
+            })
+            .collect()
     }
 
     pub fn reset_season(&mut self) {
@@ -614,6 +722,8 @@ impl ArenaWorld {
             b.kill_times.clear();
             b.death_times.clear();
             b.assist_times.clear();
+            b.damage_buckets.clear();
+            b.damage_1h_total = 0.0;
             b.kill_streak = 0;
             b.combat_grace = 0.0;
             b.alive_sec = 0.0;
@@ -725,6 +835,8 @@ impl ArenaWorld {
             bot.kill_times.clear();
             bot.death_times.clear();
             bot.assist_times.clear();
+            bot.damage_buckets.clear();
+            bot.damage_1h_total = 0.0;
             bot.kill_streak = 0;
             true
         } else {
@@ -2131,6 +2243,7 @@ impl ArenaWorld {
             .collect();
         let mut kill_credits: Vec<(String, f32, f32)> = Vec::new();
         let mut assist_credits: Vec<String> = Vec::new();
+        let mut damage_credits: Vec<(String, f32, bool)> = Vec::new();
         let mut dropped_orbs: Vec<(f32, f32, f32)> = Vec::new();
         let mut dropped_weapons: Vec<(f32, f32, u8)> = Vec::new();
 
@@ -2166,6 +2279,7 @@ impl ArenaWorld {
                     &mut assist_credits,
                     &mut dropped_orbs,
                     &mut dropped_weapons,
+                    &mut damage_credits,
                 );
             }
             if can_hit_j {
@@ -2184,6 +2298,7 @@ impl ArenaWorld {
                     &mut assist_credits,
                     &mut dropped_orbs,
                     &mut dropped_weapons,
+                    &mut damage_credits,
                 );
             }
         }
@@ -2228,6 +2343,7 @@ impl ArenaWorld {
                         &mut assist_credits,
                         &mut dropped_orbs,
                         &mut dropped_weapons,
+                        &mut damage_credits,
                     );
                 }
             }
@@ -2273,6 +2389,7 @@ impl ArenaWorld {
                         &mut assist_credits,
                         &mut dropped_orbs,
                         &mut dropped_weapons,
+                        &mut damage_credits,
                     );
                 }
             }
@@ -2739,6 +2856,7 @@ impl ArenaWorld {
                     &mut assist_credits,
                     &mut dropped_orbs,
                     &mut dropped_weapons,
+                    &mut damage_credits,
                 );
 
                 if bullet.siphon_ratio > 0.0 {
@@ -2843,6 +2961,7 @@ impl ArenaWorld {
                     &mut assist_credits,
                     &mut dropped_orbs,
                     &mut dropped_weapons,
+                    &mut damage_credits,
                 );
             }
             if points.len() >= 2 {
@@ -2909,6 +3028,7 @@ impl ArenaWorld {
                         &mut assist_credits,
                         &mut dropped_orbs,
                         &mut dropped_weapons,
+                        &mut damage_credits,
                     );
                 }
             }
@@ -2984,6 +3104,7 @@ impl ArenaWorld {
                             &mut assist_credits,
                             &mut dropped_orbs,
                             &mut dropped_weapons,
+                            &mut damage_credits,
                         );
                     }
                 }
@@ -3043,6 +3164,38 @@ impl ArenaWorld {
                         amount: total_gain,
                     });
                 }
+            }
+        }
+        for (attacker_id, dealt, killed) in damage_credits {
+            if let Some(attacker) = self.bots.iter_mut().find(|b| b.id == attacker_id) {
+                if let Some(last) = attacker.damage_buckets.back_mut() {
+                    if last.0 == now_sec_kda {
+                        last.1 += dealt;
+                    } else {
+                        attacker.damage_buckets.push_back((now_sec_kda, dealt));
+                    }
+                } else {
+                    attacker.damage_buckets.push_back((now_sec_kda, dealt));
+                }
+                attacker.damage_1h_total += dealt;
+                let wid = (attacker.weapon as usize).min(17);
+                self.weapon_stats[wid].total_damage += dealt as f64;
+                self.weapon_stats[wid].total_hits += 1;
+                if killed {
+                    self.weapon_stats[wid].total_kills += 1;
+                }
+            }
+        }
+        for ev in &events {
+            if let ArenaEvent::Fire { weapon, .. } = ev {
+                let wid = (*weapon as usize).min(17);
+                self.weapon_stats[wid].total_shots += 1;
+            }
+        }
+        for b in &self.bots {
+            if b.alive {
+                let wid = (b.weapon as usize).min(17);
+                self.weapon_stats[wid].equip_sec += DT as f64;
             }
         }
         for assister_id in assist_credits {
@@ -3200,6 +3353,7 @@ impl ArenaWorld {
                 alive_sec: b.alive_sec,
                 is_house: b.is_house,
                 version: b.version,
+                damage_1h: b.damage_1h_total.round().max(0.0) as u32,
             })
             .collect();
         leaderboard.sort_by(|a, b| b.energy.total_cmp(&a.energy));
@@ -3217,6 +3371,14 @@ impl ArenaWorld {
                 }
                 while b.assist_times.front().is_some_and(|&t| t < hourly_cutoff) {
                     b.assist_times.pop_front();
+                }
+                let mut pruned_dmg = false;
+                while b.damage_buckets.front().is_some_and(|&(t, _)| t < hourly_cutoff) {
+                    b.damage_buckets.pop_front();
+                    pruned_dmg = true;
+                }
+                if pruned_dmg {
+                    b.damage_1h_total = b.damage_buckets.iter().map(|(_, d)| *d).sum();
                 }
             }
         }
@@ -3268,6 +3430,7 @@ impl ArenaWorld {
                     kills_1h: b.kill_times.len() as u32,
                     deaths_1h: b.death_times.len() as u32,
                     assists_1h: b.assist_times.len() as u32,
+                    damage_1h: b.damage_1h_total.round().max(0.0) as u32,
                     streak: b.kill_streak,
                     avg_us: b.avg_us,
                     alive_sec: b.alive_sec,
@@ -3614,6 +3777,8 @@ impl ArenaWorld {
                     kill_times: VecDeque::new(),
                     death_times: VecDeque::new(),
                     assist_times: VecDeque::new(),
+                    damage_buckets: VecDeque::new(),
+                    damage_1h_total: 0.0,
                     kill_streak: 0,
                     combat_grace: 0.0,
                     avg_us: 0.0,
@@ -4049,9 +4214,13 @@ fn apply_bot_damage(
     assist_credits: &mut Vec<String>,
     dropped_orbs: &mut Vec<(f32, f32, f32)>,
     dropped_weapons: &mut Vec<(f32, f32, u8)>,
+    damage_credits: &mut Vec<(String, f32, bool)>,
 ) {
     let final_damage = scale_attack_damage(damage, bot.energy);
     bot.energy -= final_damage;
+    if final_damage > 0.0 && attacker_id != bot.id {
+        damage_credits.push((attacker_id.to_string(), final_damage, bot.energy <= 0.0));
+    }
     bot.reveal_timer = bot.reveal_timer.max(0.8);
     bot.recent_damage_by
         .insert(attacker_id.to_string(), ASSIST_WINDOW_SEC);

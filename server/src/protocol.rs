@@ -270,6 +270,8 @@ pub struct BotSnapshot {
     pub deaths_1h: u32,
     #[serde(default)]
     pub assists_1h: u32,
+    #[serde(default)]
+    pub damage_1h: u32,
     pub streak: u32,
     pub avg_us: f32,
     pub alive_sec: f32,
@@ -455,6 +457,8 @@ pub struct LeaderboardEntry {
     pub alive_sec: f32,
     pub is_house: bool,
     pub version: u32,
+    #[serde(default)]
+    pub damage_1h: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]

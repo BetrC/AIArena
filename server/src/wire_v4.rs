@@ -67,6 +67,7 @@ struct SentBotCold {
     kills_1h: u16,
     deaths_1h: u16,
     assists_1h: u16,
+    damage_1h: u32,
     streak: u16,
     avg_us: u16,
     alive_sec: u32,
@@ -197,6 +198,7 @@ impl ClientWireV4 {
             let kills_1h = bot.kills_1h.min(65535) as u16;
             let deaths_1h = bot.deaths_1h.min(65535) as u16;
             let assists_1h = bot.assists_1h.min(65535) as u16;
+            let damage_1h = bot.damage_1h;
             let streak = bot.streak.min(65535) as u16;
             let avg_us = bot.avg_us.max(0.0).round().min(65535.0) as u16;
             let alive_sec = bot.alive_sec.max(0.0).round() as u32;
@@ -225,6 +227,7 @@ impl ClientWireV4 {
                 kills_1h,
                 deaths_1h,
                 assists_1h,
+                damage_1h,
                 streak,
                 avg_us,
                 alive_sec,
@@ -260,6 +263,7 @@ impl ClientWireV4 {
                             || p.kills_1h != kills_1h
                             || p.deaths_1h != deaths_1h
                             || p.assists_1h != assists_1h
+                            || p.damage_1h.abs_diff(damage_1h) >= 20
                             || p.streak != streak
                             || (p.avg_us as i32 - avg_us as i32).abs() > 15
                             || (do_off_stats_sync && p.alive_sec != alive_sec)
@@ -291,6 +295,7 @@ impl ClientWireV4 {
                             || updated.kills_1h != kills_1h
                             || updated.deaths_1h != deaths_1h
                             || updated.assists_1h != assists_1h
+                            || updated.damage_1h.abs_diff(damage_1h) >= 25
                             || updated.streak != streak));
                 if need_stats {
                     updated.energy10 = energy10;
@@ -301,6 +306,7 @@ impl ClientWireV4 {
                     updated.kills_1h = kills_1h;
                     updated.deaths_1h = deaths_1h;
                     updated.assists_1h = assists_1h;
+                    updated.damage_1h = damage_1h;
                     updated.streak = streak;
                     updated.avg_us = avg_us;
                     updated.alive_sec = alive_sec;
@@ -536,6 +542,7 @@ impl ClientWireV4 {
                 buf.extend_from_slice(&cold.kills_1h.to_le_bytes());
                 buf.extend_from_slice(&cold.deaths_1h.to_le_bytes());
                 buf.extend_from_slice(&cold.assists_1h.to_le_bytes());
+                buf.extend_from_slice(&cold.damage_1h.to_le_bytes());
             }
         }
 
@@ -561,6 +568,7 @@ impl ClientWireV4 {
             buf.extend_from_slice(&cold.kills_1h.to_le_bytes());
             buf.extend_from_slice(&cold.deaths_1h.to_le_bytes());
             buf.extend_from_slice(&cold.assists_1h.to_le_bytes());
+            buf.extend_from_slice(&cold.damage_1h.to_le_bytes());
         }
 
         buf.extend_from_slice(&(bullet_spawns.len() as u16).to_le_bytes());

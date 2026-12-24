@@ -78,7 +78,7 @@ export function App() {
     typeof window !== 'undefined' && (window.innerWidth < 768 || window.innerHeight < 560);
   const [compactUi, setCompactUi] = useState<boolean>(isCompactScreen);
   const [leaderboardOpen, setLeaderboardOpen] = useState<boolean>(() => !isCompactScreen());
-  const [leaderboardMode, setLeaderboardMode] = useState<'energy' | 'kills'>('energy');
+  const [leaderboardMode, setLeaderboardMode] = useState<'energy' | 'kills' | 'damage'>('energy');
   const [minimapOpen, setMinimapOpen] = useState<boolean>(() => !isCompactScreen());
 
   useEffect(() => {
@@ -388,6 +388,11 @@ export function App() {
     if (!snapshot) return [];
     const source = snapshot.bots.length > 0 ? snapshot.bots : snapshot.leaderboard;
     return [...source].sort((a, b) => {
+      if (leaderboardMode === 'damage') {
+        const ad = a.damage_1h ?? 0;
+        const bd = b.damage_1h ?? 0;
+        return bd - ad || (b.kills_1h ?? b.kills) - (a.kills_1h ?? a.kills) || b.energy - a.energy;
+      }
       if (leaderboardMode === 'kills') {
         const ak = a.kills_1h ?? a.kills;
         const bk = b.kills_1h ?? b.kills;
@@ -471,18 +476,18 @@ export function App() {
         </span>
         <span
           className="w-14 text-right text-[11px] font-mono text-slate-300"
-          title={leaderboardMode === 'kills' ? '最近 1 小时 K / D / A' : '累计 K / D / A'}
+          title={leaderboardMode === 'energy' ? '累计 K / D / A' : '最近 1 小时 K / D / A'}
         >
           <span className="text-emerald-300">
-            {leaderboardMode === 'kills' ? (entry.kills_1h ?? entry.kills) : entry.kills}
+            {leaderboardMode === 'energy' ? entry.kills : (entry.kills_1h ?? entry.kills)}
           </span>
           <span className="text-slate-600">/</span>
           <span className="text-rose-300">
-            {leaderboardMode === 'kills' ? (entry.deaths_1h ?? entry.deaths) : entry.deaths}
+            {leaderboardMode === 'energy' ? entry.deaths : (entry.deaths_1h ?? entry.deaths)}
           </span>
           <span className="text-slate-600">/</span>
           <span className="text-sky-300">
-            {leaderboardMode === 'kills' ? (entry.assists_1h ?? entry.assists) : entry.assists}
+            {leaderboardMode === 'energy' ? entry.assists : (entry.assists_1h ?? entry.assists)}
           </span>
         </span>
         <span
@@ -495,12 +500,20 @@ export function App() {
           className={`w-10 text-right text-xs font-mono font-bold ${
             isMine
               ? 'text-amber-300'
-              : leaderboardMode === 'kills'
-                ? 'text-emerald-300'
-                : 'text-cyan-300'
+              : leaderboardMode === 'damage'
+                ? 'text-orange-300'
+                : leaderboardMode === 'kills'
+                  ? 'text-emerald-300'
+                  : 'text-cyan-300'
           }`}
         >
-          {leaderboardMode === 'kills' ? (entry.kills_1h ?? entry.kills) : Math.round(entry.energy)}
+          {leaderboardMode === 'damage'
+            ? (entry.damage_1h ?? 0) >= 10000
+              ? `${((entry.damage_1h ?? 0) / 1000).toFixed(1)}k`
+              : Math.round(entry.damage_1h ?? 0)
+            : leaderboardMode === 'kills'
+              ? (entry.kills_1h ?? entry.kills)
+              : Math.round(entry.energy)}
         </span>
       </button>
     );
@@ -576,7 +589,7 @@ export function App() {
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  能量榜
+                  能量
                 </button>
                 <button
                   type="button"
@@ -587,13 +600,24 @@ export function App() {
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  1h击杀
+                  1h杀
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLeaderboardMode('damage')}
+                  className={`px-1.5 py-0.5 rounded-md transition cursor-pointer ${
+                    leaderboardMode === 'damage'
+                      ? 'bg-orange-500/25 text-orange-200'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  1h伤
                 </button>
               </div>
               {!leaderboardOpen && topTenBots[0] && (
                 <span className="text-[11px] text-slate-300 truncate ml-1">
                   #1 <b className={leaderboardMode === 'kills' ? 'text-emerald-300' : 'text-cyan-300'}>{topTenBots[0].name}</b> (
-                  {leaderboardMode === 'kills' ? `${topTenBots[0].kills_1h ?? topTenBots[0].kills}杀/1h` : Math.round(topTenBots[0].energy)})
+                  {leaderboardMode === 'damage' ? `${Math.round(topTenBots[0].damage_1h ?? 0)}伤/1h` : leaderboardMode === 'kills' ? `${topTenBots[0].kills_1h ?? topTenBots[0].kills}杀/1h` : Math.round(topTenBots[0].energy)})
                 </span>
               )}
             </div>
@@ -602,7 +626,7 @@ export function App() {
                 <>
                   <span className="w-14 text-right">K/D/A</span>
                   <span className="w-12 text-right">耗时</span>
-                  <span className="w-10 text-right">{leaderboardMode === 'kills' ? '1h杀' : '能量'}</span>
+                  <span className="w-10 text-right">{leaderboardMode === 'damage' ? '1h伤' : leaderboardMode === 'kills' ? '1h杀' : '能量'}</span>
                 </>
               )}
               {leaderboardOpen ? (

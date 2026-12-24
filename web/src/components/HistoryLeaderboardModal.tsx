@@ -8,6 +8,7 @@ interface DailySeason {
   player_count: number;
   top10: LeaderboardEntry[];
   kill_top10?: LeaderboardEntry[];
+  damage_top10?: LeaderboardEntry[];
 }
 
 interface HistoryResponse {
@@ -33,7 +34,7 @@ function formatCountdown(targetSec: number, nowSec: number): string {
 export function HistoryLeaderboardModal({ open, onClose }: Props) {
   const [data, setData] = useState<HistoryResponse | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>('');
-  const [boardMode, setBoardMode] = useState<'energy' | 'kills'>('energy');
+  const [boardMode, setBoardMode] = useState<'energy' | 'kills' | 'damage'>('energy');
   const [loading, setLoading] = useState(false);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
@@ -65,11 +66,13 @@ export function HistoryLeaderboardModal({ open, onClose }: Props) {
   const activeSeason = data?.seasons.find((s) => s.date === selectedDate) ?? data?.seasons[0] ?? null;
   const activeRows = !activeSeason
     ? []
-    : boardMode === 'kills'
-      ? (activeSeason.kill_top10 && activeSeason.kill_top10.length > 0
-          ? activeSeason.kill_top10
-          : [...activeSeason.top10].sort((a, b) => b.kills - a.kills || b.energy - a.energy))
-      : activeSeason.top10;
+    : boardMode === 'damage'
+      ? (activeSeason.damage_top10 ?? [])
+      : boardMode === 'kills'
+        ? (activeSeason.kill_top10 && activeSeason.kill_top10.length > 0
+            ? activeSeason.kill_top10
+            : [...activeSeason.top10].sort((a, b) => b.kills - a.kills || b.energy - a.energy))
+        : activeSeason.top10;
 
   return (
     <div
@@ -177,6 +180,17 @@ export function HistoryLeaderboardModal({ open, onClose }: Props) {
                     >
                       <Skull className="w-3.5 h-3.5" /> 1h击杀榜
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setBoardMode('damage')}
+                      className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition cursor-pointer ${
+                        boardMode === 'damage'
+                          ? 'bg-orange-500/25 text-orange-200'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Flame className="w-3.5 h-3.5" /> 1h伤害榜
+                    </button>
                   </div>
                   <span>
                     参赛 <b className="text-amber-300">{activeSeason.player_count}</b> 台
@@ -193,7 +207,7 @@ export function HistoryLeaderboardModal({ open, onClose }: Props) {
                   <span>战机名称</span>
                   <span className="text-right">K / D / A</span>
                   <span className="text-right">耗时</span>
-                  <span className="text-right">{boardMode === 'kills' ? '1h击杀' : '最终能量'}</span>
+                  <span className="text-right">{boardMode === 'damage' ? '1h伤害' : boardMode === 'kills' ? '1h击杀' : '最终能量'}</span>
                 </div>
                 <div className="divide-y divide-slate-800/60">
                   {activeRows.map((entry, idx) => {
@@ -233,8 +247,8 @@ export function HistoryLeaderboardModal({ open, onClose }: Props) {
                         <span className="text-right font-mono text-[11px] text-slate-400">
                           {Math.round(entry.avg_us)}µs
                         </span>
-                        <span className={`text-right font-mono font-bold ${boardMode === 'kills' ? 'text-emerald-300' : 'text-cyan-300'}`}>
-                          {boardMode === 'kills' ? entry.kills : Math.round(entry.energy)}
+                        <span className={`text-right font-mono font-bold ${boardMode === 'damage' ? 'text-orange-300' : boardMode === 'kills' ? 'text-emerald-300' : 'text-cyan-300'}`}>
+                          {boardMode === 'damage' ? Math.round(entry.damage_1h ?? 0) : boardMode === 'kills' ? entry.kills : Math.round(entry.energy)}
                         </span>
                       </div>
                     );

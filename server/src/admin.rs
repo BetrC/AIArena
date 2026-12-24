@@ -78,6 +78,7 @@ pub struct AdminOverviewResponse {
     pub viewer_count: usize,
     pub total_wasm_bytes: u64,
     pub bots: Vec<AdminBotRow>,
+    pub weapon_stats: Vec<world::AdminWeaponStat>,
 }
 
 pub async fn admin_overview_handler(
@@ -91,9 +92,13 @@ pub async fn admin_overview_handler(
         .unwrap()
         .list_all_bot_records()
         .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let (tick, live_map) = {
+    let (tick, live_map, weapon_stats) = {
         let world = state.world.lock().unwrap();
-        (world.current_tick(), world.list_admin_live_states())
+        (
+            world.current_tick(),
+            world.list_admin_live_states(),
+            world.list_admin_weapon_stats(),
+        )
     };
     let mut owner_counts: HashMap<String, usize> = HashMap::new();
     for r in &records {
@@ -147,6 +152,7 @@ pub async fn admin_overview_handler(
         viewer_count: state.snapshot_tx.receiver_count(),
         total_wasm_bytes,
         bots,
+        weapon_stats,
     }))
 }
 

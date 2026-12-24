@@ -938,18 +938,19 @@ pub(crate) fn perform_daily_settlement(
     day_index: i64,
     now_sec: u64,
 ) -> Result<usize, String> {
-    let (top10, kill_top10, live_state, player_count) = {
+    let (top10, kill_top10, damage_top10, live_state, player_count) = {
         let world = state.world.lock().unwrap();
         (
             world.export_daily_top10(),
             world.export_daily_kill_top10(),
+            world.export_daily_damage_top10(),
             world.export_live_state(),
             world.player_bot_count(),
         )
     };
     let data_dir = {
         let storage = state.storage.lock().unwrap();
-        storage.save_daily_history(season_date, day_index, now_sec, player_count, &top10, &kill_top10)?;
+        storage.save_daily_history(season_date, day_index, now_sec, player_count, &top10, &kill_top10, &damage_top10)?;
         storage.data_dir().to_path_buf()
     };
     archive::create_restorable_archive(
@@ -960,6 +961,7 @@ pub(crate) fn perform_daily_settlement(
         player_count,
         &top10,
         &kill_top10,
+        &damage_top10,
         &live_state,
     )?;
     let fresh_live = {

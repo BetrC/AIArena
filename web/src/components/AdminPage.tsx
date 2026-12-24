@@ -73,6 +73,17 @@ interface AdminBotRow {
   error_logs: BotErrorLog[];
 }
 
+interface AdminWeaponStat {
+  weapon_id: number;
+  total_damage: number;
+  total_hits: number;
+  total_kills: number;
+  total_shots: number;
+  equip_sec: number;
+  real_dps: number;
+  avg_hit_damage: number;
+}
+
 interface AdminOverview {
   build_id: string;
   tick: number;
@@ -80,6 +91,7 @@ interface AdminOverview {
   viewer_count: number;
   total_wasm_bytes: number;
   bots: AdminBotRow[];
+  weapon_stats?: AdminWeaponStat[];
 }
 
 type SortKey = 'energy' | 'kills' | 'avg_us' | 'updated_at' | 'owner';
@@ -113,6 +125,7 @@ export function AdminPage() {
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [archives, setArchives] = useState<{ date: string; bytes: number; modified_at: number }[]>([]);
   const [archivesOpen, setArchivesOpen] = useState<boolean>(false);
+  const [weaponStatsOpen, setWeaponStatsOpen] = useState<boolean>(false);
   const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
   const [sortKey, setSortKey] = useState<SortKey>('energy');
@@ -544,6 +557,12 @@ export function AdminPage() {
             </button>
           )}
           <button
+            onClick={() => setWeaponStatsOpen((v) => !v)}
+            className="px-2.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Swords className="w-3.5 h-3.5" /> 武器 DPS 统计
+          </button>
+          <button
             onClick={() => setArchivesOpen((v) => !v)}
             className="px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
@@ -552,6 +571,65 @@ export function AdminPage() {
           <span className="text-xs text-slate-400">显示 {filteredBots.length} 台</span>
         </div>
       </div>
+
+      {weaponStatsOpen && overview?.weapon_stats && (
+        <div className="shrink-0 px-4 py-3 border-b border-cyan-400/25 bg-slate-950/90 space-y-2 max-h-[38vh] overflow-auto">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-cyan-200 font-bold flex items-center gap-1.5">
+              <Swords className="w-4 h-4 text-cyan-300" />
+              全战场 18 款武器实战 DPS 统计（自本次服务端启动累计，按实战持有秒均 DPS 降序）
+            </span>
+            <span className="text-[11px] text-slate-400 font-mono">
+              实战 DPS = 累计伤害 ÷ 累计战机持有秒数
+            </span>
+          </div>
+          <div className="rounded-xl border border-slate-800 overflow-x-auto bg-slate-900/50">
+            <table className="w-full text-left border-collapse text-xs font-mono">
+              <thead>
+                <tr className="border-b border-slate-800 text-slate-400 bg-slate-900/80 whitespace-nowrap">
+                  <th className="px-2.5 py-1.5">武器</th>
+                  <th className="px-2.5 py-1.5 text-right">实战 DPS</th>
+                  <th className="px-2.5 py-1.5 text-right">累计伤害</th>
+                  <th className="px-2.5 py-1.5 text-right">击杀</th>
+                  <th className="px-2.5 py-1.5 text-right">命中次数</th>
+                  <th className="px-2.5 py-1.5 text-right">单次均伤</th>
+                  <th className="px-2.5 py-1.5 text-right">开火次数</th>
+                  <th className="px-2.5 py-1.5 text-right">持有时长</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {[...overview.weapon_stats]
+                  .sort((a, b) => b.real_dps - a.real_dps || b.total_damage - a.total_damage)
+                  .map((st) => {
+                    const wm = WEAPON_META[st.weapon_id] ?? WEAPON_META[0];
+                    return (
+                      <tr key={st.weapon_id} className="hover:bg-slate-800/40 whitespace-nowrap">
+                        <td className="px-2.5 py-1.5 font-sans font-semibold" style={{ color: wm.color }}>
+                          [{st.weapon_id}] {wm.name}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-right font-bold text-orange-300">
+                          {st.real_dps.toFixed(1)}/s
+                        </td>
+                        <td className="px-2.5 py-1.5 text-right text-slate-200">
+                          {Math.round(st.total_damage).toLocaleString()}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-right text-emerald-300">{st.total_kills}</td>
+                        <td className="px-2.5 py-1.5 text-right text-slate-300">{st.total_hits}</td>
+                        <td className="px-2.5 py-1.5 text-right text-cyan-300">
+                          {st.avg_hit_damage.toFixed(1)}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-right text-slate-400">{st.total_shots}</td>
+                        <td className="px-2.5 py-1.5 text-right text-slate-400">
+                          {(st.equip_sec / 60).toFixed(1)}m
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {archivesOpen && (
         <div className="shrink-0 px-4 py-3 border-b border-amber-400/25 bg-slate-950/90 space-y-2">
