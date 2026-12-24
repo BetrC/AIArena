@@ -5,6 +5,7 @@ import {
   Crown,
   Map as MapIcon,
   Crosshair,
+  Hash,
   History,
   Plus,
   Radio,
@@ -27,6 +28,7 @@ import { CameraState, KillFeedItem, SavedBotCreds, WorldSnapshot } from './types
 const STORAGE_KEY = 'ai_arena_saved_bots_v1';
 const OWNER_KEY_STORAGE = 'ai_arena_owner_key_v1';
 const SEEN_CHANGELOG_KEY = 'ai_arena_seen_changelog';
+const ENERGY_POPUP_KEY = 'ai_arena_energy_popups_v1';
 
 function loadSavedBots(): SavedBotCreds[] {
   try {
@@ -124,6 +126,9 @@ export function App() {
     () => localStorage.getItem(SEEN_CHANGELOG_KEY) !== LATEST_CHANGELOG_VERSION,
   );
   const [muted, setMuted] = useState(false);
+  const [showEnergyPopups, setShowEnergyPopups] = useState<boolean>(
+    () => localStorage.getItem(ENERGY_POPUP_KEY) !== '0',
+  );
   const [savedBots, setSavedBots] = useState<SavedBotCreds[]>(loadSavedBots);
   const [killFeed, setKillFeed] = useState<KillFeedItem[]>([]);
   const [camera, setCamera] = useState<CameraState>({ x: 3200, y: 3200, zoom: 0.72 });
@@ -351,6 +356,19 @@ export function App() {
     setChangelogOpen(true);
     setHasUnreadChangelog(false);
     localStorage.setItem(SEEN_CHANGELOG_KEY, LATEST_CHANGELOG_VERSION);
+  };
+
+  useEffect(() => {
+    rendererRef.current?.setShowEnergyPopups(showEnergyPopups);
+  }, [showEnergyPopups]);
+
+  const toggleEnergyPopups = () => {
+    setShowEnergyPopups((prev) => {
+      const next = !prev;
+      localStorage.setItem(ENERGY_POPUP_KEY, next ? '1' : '0');
+      rendererRef.current?.setShowEnergyPopups(next);
+      return next;
+    });
   };
 
   const toggleMute = () => {
@@ -740,6 +758,19 @@ export function App() {
             {hasUnreadChangelog && (
               <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]" />
             )}
+          </button>
+
+          <button
+            onClick={toggleEnergyPopups}
+            className={`px-2 py-1.5 md:px-2.5 md:py-2 rounded-xl border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer shrink-0 ${
+              showEnergyPopups
+                ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/40 text-emerald-200'
+                : 'bg-slate-900/90 hover:bg-slate-800 border-slate-700/80 text-slate-500'
+            }`}
+            title={showEnergyPopups ? '关闭能量增减跳字' : '开启能量增减跳字'}
+          >
+            <Hash className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">跳字</span>
           </button>
 
           <button

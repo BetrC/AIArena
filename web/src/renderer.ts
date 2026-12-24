@@ -98,6 +98,16 @@ interface SiphonBeamFx {
   maxLife: number;
 }
 
+interface ImpactFlash {
+  x: number;
+  y: number;
+  color: string;
+  size: number;
+  angle: number;
+  life: number;
+  maxLife: number;
+}
+
 interface BotFxState {
   renderX: number;
   renderY: number;
@@ -105,6 +115,13 @@ interface BotFxState {
   renderR: number;
   renderOrbitAngle: number;
   hitFlash: number;
+  hitPunch: number;
+  hitJitterX: number;
+  hitJitterY: number;
+  lastEnergy: number;
+  energyPosAcc: number;
+  energyNegAcc: number;
+  energyPopupCd: number;
   eatPulse: number;
   recoil: number;
   dashTrailAcc: number;
@@ -145,6 +162,8 @@ export class ArenaRenderer {
   private botFx = new Map<string, BotFxState>();
   private particles: Particle[] = [];
   private shockwaves: Shockwave[] = [];
+  private impactFlashes: ImpactFlash[] = [];
+  private showEnergyPopups = true;
   private afterimages: Afterimage[] = [];
   private floatingTexts: FloatingText[] = [];
   private pickupBeams: PickupBeam[] = [];
@@ -260,6 +279,10 @@ export class ArenaRenderer {
     this.camY = y;
   }
 
+  setShowEnergyPopups(enabled: boolean): void {
+    this.showEnergyPopups = enabled;
+  }
+
   pushSnapshot(next: WorldSnapshot): void {
     this.snapshot = next;
     this.lastSnapshotTime = performance.now();
@@ -267,7 +290,8 @@ export class ArenaRenderer {
     const aliveIds = new Set<string>();
     for (const bot of next.bots) {
       aliveIds.add(bot.id);
-      if (!this.botFx.has(bot.id)) {
+      const existing = this.botFx.get(bot.id);
+      if (!existing) {
         this.botFx.set(bot.id, {
           renderX: bot.x,
           renderY: bot.y,
@@ -275,11 +299,66 @@ export class ArenaRenderer {
           renderR: bot.r,
           renderOrbitAngle: bot.orbit_angle,
           hitFlash: 0,
+          hitPunch: 0,
+          hitJitterX: 0,
+          hitJitterY: 0,
+          lastEnergy: bot.energy,
+          energyPosAcc: 0,
+          energyNegAcc: 0,
+          energyPopupCd: 0,
           eatPulse: 0,
           recoil: 0,
           dashTrailAcc: 0,
           thrusterAcc: 0,
         });
+      } else {
+        const delta = bot.energy - existing.lastEnergy;
+        existing.lastEnergy = bot.energy;
+        if (this.showEnergyPopups && Math.abs(delta) < 2000) {
+          if (delta <= -8) {
+            existing.energyNegAcc += delta;
+          } else if (delta >= 10) {
+            existing.energyPosAcc += delta;
+          }
+          if (existing.energyPopupCd <= 0) {
+            const distCam = Math.hypot(bot.x - this.camX, bot.y - this.camY);
+            if (distCam < 1400 && this.floatingTexts.length < 90) {
+              if (existing.energyNegAcc <= -9) {
+                const amt = Math.round(existing.energyNegAcc);
+                const big = amt <= -60;
+                this.floatingTexts.push({
+                  x: bot.x + (Math.random() - 0.5) * 18,
+                  y: bot.y - bot.r - 10,
+                  text: `${amt}`,
+                  color: big ? '#fb7185' : '#fda4af',
+                  life: big ? 0.9 : 0.72,
+                  maxLife: big ? 0.9 : 0.72,
+                });
+                existing.energyNegAcc = 0;
+                existing.energyPopupCd = 0.14;
+              } else if (existing.energyPosAcc >= 12) {
+                const amt = Math.round(existing.energyPosAcc);
+                const big = amt >= 80;
+                this.floatingTexts.push({
+                  x: bot.x + (Math.random() - 0.5) * 18,
+                  y: bot.y - bot.r - 14,
+                  text: `+${amt}`,
+                  color: big ? '#fde047' : '#34d399',
+                  life: big ? 0.95 : 0.75,
+                  maxLife: big ? 0.95 : 0.75,
+                });
+                existing.energyPosAcc = 0;
+                existing.energyPopupCd = 0.16;
+              }
+            } else {
+              existing.energyNegAcc = 0;
+              existing.energyPosAcc = 0;
+            }
+          }
+        } else {
+          existing.energyNegAcc = 0;
+          existing.energyPosAcc = 0;
+        }
       }
     }
     for (const key of this.botFx.keys()) {
@@ -557,23 +636,85 @@ export class ArenaRenderer {
       }
       case 'hit': {
         const fx = this.botFx.get(ev.target_id);
-        if (fx) fx.hitFlash = 0.13;
-        this.spawnParticles(ev.x, ev.y, ev.color, 10, 100, 260, 0.25, 2.9, 'spark');
-        this.spawnParticles(ev.x, ev.y, '#ffffff', 4, 80, 180, 0.16, 2.0, 'dot');
+        let impactAngle = Math.random() * Math.PI * 2;
+        if (fx) {
+          fx.hitFlash = 0.16;
+          fx.hitPunch = 1.0;
+          const dx = ev.x - fx.renderX;
+          const dy = ev.y - fx.renderY;
+          if (dx * dx + dy * dy > 1) {
+            impactAngle = Math.atan2(dy, dx);
+          }
+          fx.hitJitterX = -Math.cos(impactAngle) * 5.2;
+          fx.hitJitterY = -Math.sin(impactAngle) * 5.2;
+        }
+        if (this.impactFlashes.length >= 64) {
+          this.impactFlashes.shift();
+        }
+        this.impactFlashes.push({
+          x: ev.x,
+          y: ev.y,
+          color: ev.color,
+          size: 28 + Math.random() * 8,
+          angle: impactAngle + (Math.random() - 0.5) * 0.4,
+          life: 0.16,
+          maxLife: 0.16,
+        });
+        this.shockwaves.push(
+          {
+            x: ev.x,
+            y: ev.y,
+            radius: 6,
+            maxRadius: 56,
+            color: ev.color,
+            life: 0.22,
+            maxLife: 0.22,
+            lineWidth: 3.4,
+          },
+          {
+            x: ev.x,
+            y: ev.y,
+            radius: 3,
+            maxRadius: 28,
+            color: '#ffffff',
+            life: 0.12,
+            maxLife: 0.12,
+            lineWidth: 2.6,
+          },
+        );
+        this.spawnParticles(ev.x, ev.y, ev.color, 14, 150, 380, 0.32, 3.6, 'spark', impactAngle, 1.8);
+        this.spawnParticles(ev.x, ev.y, ev.color, 5, 110, 290, 0.36, 4.6, 'shard', impactAngle, 2.1);
+        this.spawnParticles(ev.x, ev.y, '#ffffff', 6, 110, 260, 0.18, 2.5, 'dot');
+        const hitDist = Math.hypot(ev.x - this.camX, ev.y - this.camY);
+        if (hitDist < 550) {
+          this.shakeIntensity = Math.min(5.0, this.shakeIntensity + (1 - hitDist / 550) * 2.2);
+        }
         this.audio.playHit(ev.x, ev.y, this.camX, this.camY);
         break;
       }
       case 'clash': {
-        this.spawnParticles(ev.x, ev.y, '#ffffff', 11, 90, 230, 0.22, 2.4, 'spark');
+        if (this.impactFlashes.length >= 64) {
+          this.impactFlashes.shift();
+        }
+        this.impactFlashes.push({
+          x: ev.x,
+          y: ev.y,
+          color: '#e0f2fe',
+          size: 22,
+          angle: Math.random() * Math.PI,
+          life: 0.13,
+          maxLife: 0.13,
+        });
+        this.spawnParticles(ev.x, ev.y, '#ffffff', 14, 120, 290, 0.25, 2.8, 'spark');
         this.shockwaves.push({
           x: ev.x,
           y: ev.y,
           radius: 4,
-          maxRadius: 38,
+          maxRadius: 44,
           color: '#e0f2fe',
           life: 0.18,
           maxLife: 0.18,
-          lineWidth: 2.2,
+          lineWidth: 2.6,
         });
         this.audio.playClash(ev.x, ev.y, this.camX, this.camY);
         break;
@@ -949,6 +1090,11 @@ export class ArenaRenderer {
         fx.renderAim = lerpAngle(fx.renderAim, bot.aim, aimAlpha);
         fx.renderOrbitAngle = (fx.renderOrbitAngle + 2.6 * dt) % (Math.PI * 2);
         fx.hitFlash = Math.max(0, fx.hitFlash - dt);
+        fx.hitPunch = Math.max(0, fx.hitPunch - dt * 7.5);
+        fx.energyPopupCd = Math.max(0, fx.energyPopupCd - dt);
+        const jitterDecay = Math.exp(-20 * dt);
+        fx.hitJitterX *= jitterDecay;
+        fx.hitJitterY *= jitterDecay;
         fx.eatPulse = Math.max(0, fx.eatPulse - dt * 3.4);
         fx.recoil = Math.max(0, fx.recoil - dt * 32);
 
@@ -1071,6 +1217,13 @@ export class ArenaRenderer {
       const progress = 1 - s.life / s.maxLife;
       s.radius = s.maxRadius * (1 - Math.pow(1 - progress, 3));
     }
+    for (let i = this.impactFlashes.length - 1; i >= 0; i--) {
+      const f = this.impactFlashes[i];
+      f.life -= dt;
+      if (f.life <= 0) {
+        this.impactFlashes.splice(i, 1);
+      }
+    }
 
     for (let i = this.afterimages.length - 1; i >= 0; i--) {
       this.afterimages[i].life -= dt;
@@ -1159,6 +1312,7 @@ export class ArenaRenderer {
     this.drawSiphonBeams(ctx);
     this.drawShockwaves(ctx);
     this.drawParticles(ctx);
+    this.drawImpactFlashes(ctx);
     this.drawFloatingTexts(ctx);
 
     ctx.restore();
@@ -2093,8 +2247,9 @@ export class ArenaRenderer {
       const baseR = fx ? fx.renderR : bot.r;
       const r = baseR * (1 + (fx ? fx.eatPulse * 0.17 : 0));
       const recoil = fx ? fx.recoil : 0;
-      const rx = x - Math.cos(aim) * recoil;
-      const ry = y - Math.sin(aim) * recoil;
+      const hitPunch = fx ? fx.hitPunch : 0;
+      const rx = x - Math.cos(aim) * recoil + (fx ? fx.hitJitterX : 0);
+      const ry = y - Math.sin(aim) * recoil + (fx ? fx.hitJitterY : 0);
       const isMine = this.myBotIds.has(bot.id);
       const isFollowed = this.followBotId === bot.id;
       const hitFlashing = Boolean(fx && fx.hitFlash > 0);
@@ -2223,7 +2378,7 @@ export class ArenaRenderer {
         ctx,
         rx,
         ry,
-        r,
+        r * (1 + hitPunch * 0.16),
         aim,
         bot.color,
         bot.shape,
@@ -2393,6 +2548,45 @@ export class ArenaRenderer {
       ctx.beginPath();
       ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
       ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawImpactFlashes(ctx: CanvasRenderingContext2D): void {
+    if (this.impactFlashes.length === 0) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const f of this.impactFlashes) {
+      const t = Math.max(0, f.life / f.maxLife);
+      const scale = 0.55 + (1 - t) * 0.85;
+      const len = f.size * scale;
+      const coreR = Math.max(4, f.size * 0.36 * t);
+
+      const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, coreR * 2.2);
+      grad.addColorStop(0, `rgba(255, 255, 255, ${t * 0.95})`);
+      grad.addColorStop(0.45, hexToRgba(f.color, t * 0.78));
+      grad.addColorStop(1, hexToRgba(f.color, 0));
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, coreR * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.rotate(f.angle);
+      ctx.fillStyle = `rgba(255, 255, 255, ${t * 0.92})`;
+      for (let i = 0; i < 4; i++) {
+        ctx.rotate(Math.PI * 0.5);
+        const rayLen = i % 2 === 0 ? len : len * 0.72;
+        const halfW = Math.max(1.4, rayLen * 0.14 * t);
+        ctx.beginPath();
+        ctx.moveTo(0, -halfW);
+        ctx.lineTo(rayLen, 0);
+        ctx.lineTo(0, halfW);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
     }
     ctx.restore();
   }
