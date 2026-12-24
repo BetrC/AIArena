@@ -512,6 +512,38 @@ impl ArenaWorld {
         entries
     }
 
+    pub fn export_daily_kill_top10(&self) -> Vec<LeaderboardEntry> {
+        let mut entries: Vec<LeaderboardEntry> = self
+            .bots
+            .iter()
+            .filter(|b| !b.is_house)
+            .map(|b| LeaderboardEntry {
+                id: b.id.clone(),
+                name: b.name.clone(),
+                color: b.color.clone(),
+                shape: b.shape.clone(),
+                energy: b.energy,
+                kills: b.kills,
+                deaths: b.deaths,
+                assists: b.assists,
+                streak: b.kill_streak,
+                avg_us: b.avg_us,
+                alive_sec: b.alive_sec,
+                is_house: b.is_house,
+                version: b.version,
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            b.kills
+                .cmp(&a.kills)
+                .then_with(|| b.energy.total_cmp(&a.energy))
+                .then_with(|| b.assists.cmp(&a.assists))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        entries.truncate(10);
+        entries
+    }
+
     pub fn reset_season(&mut self) {
         self.bullets.clear();
         self.vortices.clear();

@@ -78,6 +78,7 @@ export function App() {
     typeof window !== 'undefined' && (window.innerWidth < 768 || window.innerHeight < 560);
   const [compactUi, setCompactUi] = useState<boolean>(isCompactScreen);
   const [leaderboardOpen, setLeaderboardOpen] = useState<boolean>(() => !isCompactScreen());
+  const [leaderboardMode, setLeaderboardMode] = useState<'energy' | 'kills'>('energy');
   const [minimapOpen, setMinimapOpen] = useState<boolean>(() => !isCompactScreen());
 
   useEffect(() => {
@@ -385,11 +386,14 @@ export function App() {
 
   const rankedBots = useMemo(() => {
     if (!snapshot) return [];
-    if (snapshot.bots.length > 0) {
-      return [...snapshot.bots].sort((a, b) => b.energy - a.energy);
-    }
-    return snapshot.leaderboard;
-  }, [snapshot]);
+    const source = snapshot.bots.length > 0 ? snapshot.bots : snapshot.leaderboard;
+    return [...source].sort((a, b) => {
+      if (leaderboardMode === 'kills') {
+        return b.kills - a.kills || b.energy - a.energy || b.assists - a.assists;
+      }
+      return b.energy - a.energy || b.kills - a.kills;
+    });
+  }, [snapshot, leaderboardMode]);
 
   const topTenBots = useMemo(() => rankedBots.slice(0, 10), [rankedBots]);
   const myExtraRankedBots = useMemo(
@@ -476,10 +480,14 @@ export function App() {
         </span>
         <span
           className={`w-10 text-right text-xs font-mono font-bold ${
-            isMine ? 'text-amber-300' : 'text-cyan-300'
+            isMine
+              ? 'text-amber-300'
+              : leaderboardMode === 'kills'
+                ? 'text-emerald-300'
+                : 'text-cyan-300'
           }`}
         >
-          {Math.round(entry.energy)}
+          {leaderboardMode === 'kills' ? entry.kills : Math.round(entry.energy)}
         </span>
       </button>
     );
@@ -524,19 +532,55 @@ export function App() {
         </div>
 
         <div className="rounded-xl md:rounded-2xl bg-slate-950/78 backdrop-blur-md border border-sky-400/25 shadow-[0_0_30px_rgba(0,240,255,0.12)] overflow-hidden">
-          <button
-            type="button"
+          <div
+            role="button"
+            tabIndex={0}
             onClick={() => setLeaderboardOpen((v) => !v)}
-            className="w-full flex items-center justify-between px-3 py-1.5 md:px-3.5 md:py-2.5 border-b border-slate-800/80 hover:bg-slate-900/50 transition cursor-pointer"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setLeaderboardOpen((v) => !v);
+              }
+            }}
+            className="w-full flex items-center justify-between px-3 py-1.5 md:px-3.5 md:py-2 border-b border-slate-800/80 hover:bg-slate-900/50 transition cursor-pointer select-none"
           >
             <div className="flex items-center gap-1.5 min-w-0">
-              <Crown className="w-3.5 h-3.5 md:w-4 md:h-4 text-amber-300 shrink-0" />
-              <span className="text-xs font-bold tracking-wider text-slate-100 uppercase whitespace-nowrap">
-                实时霸主榜
-              </span>
+              {leaderboardMode === 'kills' ? (
+                <Skull className="w-3.5 h-3.5 md:w-4 md:h-4 text-rose-400 shrink-0" />
+              ) : (
+                <Crown className="w-3.5 h-3.5 md:w-4 md:h-4 text-amber-300 shrink-0" />
+              )}
+              <div
+                className="inline-flex items-center rounded-lg bg-slate-900/90 border border-slate-700/80 p-0.5 text-[10px] font-bold shrink-0"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => setLeaderboardMode('energy')}
+                  className={`px-1.5 py-0.5 rounded-md transition cursor-pointer ${
+                    leaderboardMode === 'energy'
+                      ? 'bg-cyan-500/25 text-cyan-200'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  能量榜
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLeaderboardMode('kills')}
+                  className={`px-1.5 py-0.5 rounded-md transition cursor-pointer ${
+                    leaderboardMode === 'kills'
+                      ? 'bg-rose-500/25 text-rose-200'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  击杀榜
+                </button>
+              </div>
               {!leaderboardOpen && topTenBots[0] && (
                 <span className="text-[11px] text-slate-300 truncate ml-1">
-                  #1 <b className="text-cyan-300">{topTenBots[0].name}</b> ({Math.round(topTenBots[0].energy)})
+                  #1 <b className={leaderboardMode === 'kills' ? 'text-emerald-300' : 'text-cyan-300'}>{topTenBots[0].name}</b> (
+                  {leaderboardMode === 'kills' ? `${topTenBots[0].kills}杀` : Math.round(topTenBots[0].energy)})
                 </span>
               )}
             </div>
@@ -545,7 +589,7 @@ export function App() {
                 <>
                   <span className="w-14 text-right">K/D/A</span>
                   <span className="w-12 text-right">耗时</span>
-                  <span className="w-10 text-right">能量</span>
+                  <span className="w-10 text-right">{leaderboardMode === 'kills' ? '击杀' : '能量'}</span>
                 </>
               )}
               {leaderboardOpen ? (
@@ -554,7 +598,7 @@ export function App() {
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
               )}
             </div>
-          </button>
+          </div>
           {leaderboardOpen && (
             <div className="p-1.5 space-y-0.5 max-h-[42vh] md:max-h-none overflow-y-auto">
               {topTenBots.map((entry, idx) => renderLeaderboardRow(entry, idx + 1))}

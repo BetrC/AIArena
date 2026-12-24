@@ -67,6 +67,10 @@ impl BotStorage {
             "ALTER TABLE bots ADD COLUMN owner_key TEXT NOT NULL DEFAULT ''",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE daily_leaderboard_history ADD COLUMN kill_top10_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
 
         Ok(Self { conn, data_dir: data_dir.to_path_buf(), wasm_dir })
     }
@@ -269,6 +273,10 @@ impl BotStorage {
             );",
         )
         .map_err(|err| format!("初始化历史表失败: {err}"))?;
+        let _ = conn.execute(
+            "ALTER TABLE daily_leaderboard_history ADD COLUMN kill_top10_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
         self.conn = conn;
         Ok(())
     }
@@ -280,14 +288,17 @@ impl BotStorage {
         settled_at: u64,
         player_count: usize,
         top10: &[crate::protocol::LeaderboardEntry],
+        kill_top10: &[crate::protocol::LeaderboardEntry],
     ) -> Result<(), String> {
         let top10_json = serde_json::to_string(top10)
             .map_err(|e| format!("序列化历史前十名失败: {e}"))?;
+        let kill_top10_json = serde_json::to_string(kill_top10)
+            .map_err(|e| format!("序列化历史击杀前十名失败: {e}"))?;
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO daily_leaderboard_history (season_date, day_index, settled_at, player_count, top10_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![season_date, day_index, settled_at, player_count as i64, top10_json],
+                "INSERT OR REPLACE INTO daily_leaderboard_history (season_date, day_index, settled_at, player_count, top10_json, kill_top10_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![season_date, day_index, settled_at, player_count as i64, top10_json, kill_top10_json],
             )
             .map_err(|e| format!("写入每日历史榜失败: {e}"))?;
         let cutoff = day_index - crate::archive::ARCHIVE_RETENTION_DAYS;
@@ -301,7 +312,7 @@ impl BotStorage {
     pub fn list_daily_history(&self, limit: usize) -> Result<Vec<crate::archive::DailySeasonSummary>, String> {
         let mut stmt = self
             .conn
-            .prepare("SELECT season_date, settled_at, player_count, top10_json FROM daily_leaderboard_history ORDER BY day_index DESC LIMIT ?1")
+            .prepare("SELECT season_date, settled_at, player_count, top10_json, kill_top10_json FROM daily_leaderboard_history ORDER BY day_index DESC LIMIT ?1")
             .map_err(|e| format!("查询历史榜失败: {e}"))?;
         let rows = stmt
             .query_map(params![limit as i64], |row| {
@@ -309,20 +320,24 @@ impl BotStorage {
                 let settled_at: u64 = row.get(1)?;
                 let player_count: i64 = row.get(2)?;
                 let top10_json: String = row.get(3)?;
-                Ok((date, settled_at, player_count.max(0) as usize, top10_json))
+                let kill_top10_json: String = row.get::<_, Option<String>>(4)?.unwrap_or_else(|| "[]".to_string());
+                Ok((date, settled_at, player_count.max(0) as usize, top10_json, kill_top10_json))
             })
             .map_err(|e| format!("读取历史榜失败: {e}"))?;
         let mut out = Vec::new();
         for row in rows {
-            let (date, settled_at, player_count, top10_json) =
+            let (date, settled_at, player_count, top10_json, kill_top10_json) =
                 row.map_err(|e| format!("解析历史榜行失败: {e}"))?;
             let top10: Vec<crate::protocol::LeaderboardEntry> =
                 serde_json::from_str(&top10_json).unwrap_or_default();
+            let kill_top10: Vec<crate::protocol::LeaderboardEntry> =
+                serde_json::from_str(&kill_top10_json).unwrap_or_default();
             out.push(crate::archive::DailySeasonSummary {
                 date,
                 settled_at,
                 player_count,
                 top10,
+                kill_top10,
             });
         }
         Ok(out)

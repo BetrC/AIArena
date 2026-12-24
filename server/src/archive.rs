@@ -70,6 +70,8 @@ pub struct DailySeasonSummary {
     pub settled_at: u64,
     pub player_count: usize,
     pub top10: Vec<LeaderboardEntry>,
+    #[serde(default)]
+    pub kill_top10: Vec<LeaderboardEntry>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -93,6 +95,7 @@ pub fn create_restorable_archive(
     settled_at: u64,
     player_count: usize,
     top10: &[LeaderboardEntry],
+    kill_top10: &[LeaderboardEntry],
     live_state: &LiveWorldState,
 ) -> Result<PathBuf, String> {
     let dir = archives_dir(data_dir);
@@ -130,6 +133,7 @@ pub fn create_restorable_archive(
             settled_at,
             player_count,
             top10: top10.to_vec(),
+            kill_top10: kill_top10.to_vec(),
         };
         let top10_json = serde_json::to_vec_pretty(&summary)
             .map_err(|e| format!("序列化 top10.json 失败: {e}"))?;
@@ -361,7 +365,7 @@ mod tests {
             }],
         };
 
-        let zip_path = create_restorable_archive(&tmp, "2026-12-23", today, 1_700_000_000, 1, &[], &live).unwrap();
+        let zip_path = create_restorable_archive(&tmp, "2026-12-23", today, 1_700_000_000, 1, &[], &[], &live).unwrap();
         assert!(zip_path.exists());
         assert!(!archives_dir(&tmp).join(format!("{old_date}.zip")).exists(), "15-day-old archive should be pruned");
 
