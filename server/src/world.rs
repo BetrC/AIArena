@@ -52,7 +52,7 @@ const DECAY_SUPER_THRESHOLD: f32 = 3000.0;
 const DECAY_SUPER_RATE: f32 = 0.002;
 const GLOBAL_ATTACK_DAMAGE_MULT: f32 = 1.25;
 const HIGH_ENERGY_ARMOR_BREAK_START: f32 = 400.0;
-const HIGH_ENERGY_ARMOR_BREAK_PER_1000: f32 = 0.15;
+const HIGH_ENERGY_ARMOR_BREAK_PER_1000: f32 = 0.08;
 const HIGH_ENERGY_ARMOR_BREAK_MAX_MULT: f32 = 2.0;
 const ORBIT_RECHARGE_SEC: f32 = 8.0;
 const ORBIT_ROT_SPEED: f32 = 2.6;
@@ -4437,8 +4437,8 @@ mod tests {
         let low = scale_attack_damage(20.0, 200.0);
         assert!((low - 25.0).abs() < 1e-4, "expected 1.25x for low energy, got {low}");
         let mid = scale_attack_damage(20.0, 2000.0);
-        assert!((mid - 31.0).abs() < 1e-4, "expected 1.55x at 2000 energy, got {mid}");
-        let capped = scale_attack_damage(20.0, 8000.0);
-        assert!((capped - 50.0).abs() < 1e-4, "expected 2.5x cap at 8000 energy, got {capped}");
+        assert!((mid - 28.2).abs() < 1e-4, "expected 1.41x at 2000 energy, got {mid}");
+        let capped = scale_attack_damage(20.0, 14000.0);
+        assert!((capped - 50.0).abs() < 1e-4, "expected 2.5x cap at 14000 energy, got {capped}");
     }
 }
