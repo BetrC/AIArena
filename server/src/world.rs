@@ -1135,7 +1135,7 @@ impl ArenaWorld {
                         }
                         WEAPON_RAILGUN => {
                             bot.energy -= 5.0 * fire_cost_mult;
-                            bot.fire_cd = 1.05 - (lv as f32 - 1.0) * 0.03;
+                            bot.fire_cd = 0.78 - (lv as f32 - 1.0) * 0.04;
                             // permanent weapon (no ammo drain)
                             let dmg = [28.0, 33.0, 38.0, 44.0, 50.0][(lv - 1) as usize];
                             let pct = [0.03, 0.035, 0.04, 0.045, 0.055][(lv - 1) as usize];
@@ -1146,10 +1146,10 @@ impl ArenaWorld {
                                 &bot.id,
                                 mx,
                                 my,
-                                bot.aim.cos() * 1180.0,
-                                bot.aim.sin() * 1180.0,
-                                0.80,
-                                6.5 + (lv as f32 - 1.0) * 0.8,
+                                bot.aim.cos() * 1850.0,
+                                bot.aim.sin() * 1850.0,
+                                0.65,
+                                8.5 + (lv as f32 - 1.0) * 0.8,
                                 dmg,
                                 pct,
                                 WEAPON_RAILGUN,
@@ -1170,7 +1170,7 @@ impl ArenaWorld {
                         }
                         WEAPON_HOMING => {
                             bot.energy -= 3.2 * fire_cost_mult;
-                            bot.fire_cd = 0.68;
+                            bot.fire_cd = 0.78;
                             // permanent weapon (no ammo drain)
                             let count = [1i32, 2, 2, 3, 3][(lv - 1) as usize];
                             let turn = [3.6, 4.2, 4.8, 5.5, 6.2][(lv - 1) as usize];
@@ -1207,7 +1207,7 @@ impl ArenaWorld {
                         }
                         WEAPON_NOVA => {
                             bot.energy -= 3.8 * fire_cost_mult;
-                            bot.fire_cd = 0.88;
+                            bot.fire_cd = 0.78;
                             // permanent weapon (no ammo drain)
                             let aoe = [115.0, 135.0, 160.0, 190.0, 225.0][(lv - 1) as usize];
                             let dmg = [18.0, 21.0, 24.0, 28.0, 32.0][(lv - 1) as usize];
@@ -1283,7 +1283,7 @@ impl ArenaWorld {
                         }
                         WEAPON_CLUSTER => {
                             bot.energy -= 3.5 * fire_cost_mult;
-                            bot.fire_cd = 0.85;
+                            bot.fire_cd = 0.76;
                             // permanent weapon (no ammo drain)
                             let shards = [6u8, 8, 10, 13, 16][(lv - 1) as usize];
                             let dmg = [22.0, 26.0, 30.0, 35.0, 40.0][(lv - 1) as usize];
@@ -1353,7 +1353,7 @@ impl ArenaWorld {
                         }
                         WEAPON_PIERCER => {
                             bot.energy -= 3.6 * fire_cost_mult;
-                            bot.fire_cd = 0.78;
+                            bot.fire_cd = 0.66;
                             // permanent weapon (no ammo drain)
                             let pierce = [2u8, 3, 4, 6, 99][(lv - 1) as usize];
                             let pct = [0.025, 0.03, 0.035, 0.04, 0.045][(lv - 1) as usize];
@@ -1364,9 +1364,9 @@ impl ArenaWorld {
                                 &bot.id,
                                 mx,
                                 my,
-                                bot.aim.cos() * 860.0,
-                                bot.aim.sin() * 860.0,
-                                0.95,
+                                bot.aim.cos() * 1050.0,
+                                bot.aim.sin() * 1050.0,
+                                0.85,
                                 7.5 + (lv as f32 - 1.0) * 1.1,
                                 dmg,
                                 pct,
@@ -1397,7 +1397,7 @@ impl ArenaWorld {
                         }
                         WEAPON_RICOCHET => {
                             bot.energy -= 2.6 * fire_cost_mult;
-                            bot.fire_cd = 0.66;
+                            bot.fire_cd = 0.74;
                             // permanent weapon (no ammo drain)
                             let count = [1i32, 1, 2, 2, 2][(lv - 1) as usize];
                             let bounces = [3u8, 4, 5, 6, 7][(lv - 1) as usize];
@@ -1597,7 +1597,7 @@ impl ArenaWorld {
                         }
                         WEAPON_MORTAR => {
                             bot.energy -= 5.8 * fire_cost_mult;
-                            bot.fire_cd = 1.45;
+                            bot.fire_cd = 1.15;
                             // permanent weapon (no ammo drain)
                             let aoe = [150.0, 170.0, 190.0, 210.0, 230.0][(lv - 1) as usize];
                             let dmg = [28.0, 34.0, 40.0, 46.0, 52.0][(lv - 1) as usize];
