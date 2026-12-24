@@ -45,6 +45,15 @@ const HEAVY_BULLET_RADIUS: f32 = 12.0;
 const TWIN_CANNON_ENERGY: f32 = 350.0;
 const TWIN_FIRE_COST: f32 = 2.0;
 const COMBAT_GRACE_SEC: f32 = 5.0;
+const DECAY_START_ENERGY: f32 = 400.0;
+const DECAY_BASE_RATE: f32 = 0.12;
+const DECAY_BASE_EXP: f32 = 1.05;
+const DECAY_SUPER_THRESHOLD: f32 = 3000.0;
+const DECAY_SUPER_RATE: f32 = 0.002;
+const GLOBAL_ATTACK_DAMAGE_MULT: f32 = 1.25;
+const HIGH_ENERGY_ARMOR_BREAK_START: f32 = 400.0;
+const HIGH_ENERGY_ARMOR_BREAK_PER_1000: f32 = 0.15;
+const HIGH_ENERGY_ARMOR_BREAK_MAX_MULT: f32 = 2.0;
 const ORBIT_RECHARGE_SEC: f32 = 8.0;
 const ORBIT_ROT_SPEED: f32 = 2.6;
 const ORBIT_SHIELD_RADIUS: f32 = 9.5;
@@ -52,7 +61,7 @@ const ORBIT_SHIELD_RADIUS: f32 = 9.5;
 const WEAPON_HOLD_SEC: f32 = 999.0;
 const WEAPON_PICKUP_TTL: f32 = 38.0;
 const MAX_GROUND_WEAPONS: usize = 16;
-const ASSIST_ENERGY_REWARD: f32 = 20.0;
+const ASSIST_ENERGY_REWARD: f32 = 30.0;
 
 const DASH_COST: f32 = 10.0;
 const DASH_COOLDOWN: f32 = 1.5;
@@ -1807,11 +1816,9 @@ impl ArenaWorld {
             }
 
             bot.combat_grace = (bot.combat_grace - DT).max(0.0);
-            if bot.energy > 260.0 && bot.combat_grace <= 0.0 {
-                let excess = bot.energy - 260.0;
-                let base_decay = (excess / 100.0).powf(1.18) * 0.48;
-                let super_decay = (bot.energy - 1400.0).max(0.0) * 0.008;
-                bot.energy = (bot.energy - (base_decay + super_decay) * DT).max(260.0);
+            if bot.energy > DECAY_START_ENERGY && bot.combat_grace <= 0.0 {
+                let decay_per_sec = compute_energy_decay_per_sec(bot.energy);
+                bot.energy = (bot.energy - decay_per_sec * DT).max(DECAY_START_ENERGY);
             }
             bot.recent_peak_energy = bot.recent_peak_energy.max(bot.energy);
             bot.recent_peak_energy += (bot.energy - bot.recent_peak_energy) * 0.02;
@@ -3025,7 +3032,7 @@ impl ArenaWorld {
                     dash_cd: b.dash_cd,
                     dash_max: DASH_COOLDOWN,
                     dashing: b.dash_timer > 0.0,
-                    decaying: b.energy > 265.0 && b.combat_grace <= 0.0,
+                    decaying: b.energy > DECAY_START_ENERGY + 5.0 && b.combat_grace <= 0.0,
                     charge: b.charge,
                     stealthed,
                     orbit_angle: b.orbit_angle,
@@ -3720,6 +3727,24 @@ fn make_bullet(
     }
 }
 
+fn compute_energy_decay_per_sec(energy: f32) -> f32 {
+    if energy <= DECAY_START_ENERGY {
+        return 0.0;
+    }
+    let excess = energy - DECAY_START_ENERGY;
+    let base_decay = (excess / 100.0).powf(DECAY_BASE_EXP) * DECAY_BASE_RATE;
+    let super_decay = (energy - DECAY_SUPER_THRESHOLD).max(0.0) * DECAY_SUPER_RATE;
+    base_decay + super_decay
+}
+
+fn scale_attack_damage(raw_damage: f32, target_energy: f32) -> f32 {
+    let high_energy_mult = (1.0
+        + ((target_energy - HIGH_ENERGY_ARMOR_BREAK_START).max(0.0) / 1000.0)
+            * HIGH_ENERGY_ARMOR_BREAK_PER_1000)
+        .min(HIGH_ENERGY_ARMOR_BREAK_MAX_MULT);
+    raw_damage * GLOBAL_ATTACK_DAMAGE_MULT * high_energy_mult
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_bot_damage(
     bot: &mut ArenaBot,
@@ -3735,7 +3760,8 @@ fn apply_bot_damage(
     dropped_orbs: &mut Vec<(f32, f32, f32)>,
     dropped_weapons: &mut Vec<(f32, f32, u8)>,
 ) {
-    bot.energy -= damage;
+    let final_damage = scale_attack_damage(damage, bot.energy);
+    bot.energy -= final_damage;
     bot.reveal_timer = bot.reveal_timer.max(0.8);
     bot.recent_damage_by
         .insert(attacker_id.to_string(), ASSIST_WINDOW_SEC);
@@ -3766,10 +3792,10 @@ fn apply_bot_damage(
             .cloned()
             .unwrap_or_else(|| ("未知能量".to_string(), hit_color.to_string(), 0));
         let killer_streak = prev_streak + 1;
-        let direct_reward = (45.0 + bot.recent_peak_energy * 0.28).clamp(55.0, 260.0);
+        let direct_reward = (65.0 + bot.recent_peak_energy * 0.35).clamp(80.0, 380.0);
         let shutdown_bonus = shutdown_bounty(victim_streak);
         let ground_bounty =
-            (bot.recent_peak_energy * 0.45).clamp(45.0, 320.0) + shutdown_bonus * 0.5;
+            (bot.recent_peak_energy * 0.55).clamp(60.0, 450.0) + shutdown_bonus * 0.5;
         dropped_orbs.push((bot.x, bot.y, ground_bounty));
         kill_credits.push((attacker_id.to_string(), direct_reward, shutdown_bonus));
 
@@ -3838,7 +3864,7 @@ fn streak_orb_mult(streak: u32) -> f32 {
 
 fn shutdown_bounty(victim_streak: u32) -> f32 {
     if victim_streak >= 3 {
-        ((victim_streak as f32) * 20.0).clamp(60.0, 260.0)
+        ((victim_streak as f32) * 25.0).clamp(80.0, 360.0)
     } else {
         0.0
     }
@@ -4394,5 +4420,25 @@ mod tests {
         assert!(killer.combat_grace >= 4.9);
         // direct (45 + 140 = 185) * 1.75 (323.75) + shutdown 200 = +523.75 => > 1300
         assert!(killer.energy > 1300.0, "expected snowball + shutdown bonus, got {}", killer.energy);
+    }
+
+    #[test]
+    fn high_energy_decay_is_gentle_and_starts_at_400() {
+        assert_eq!(compute_energy_decay_per_sec(100.0), 0.0);
+        assert_eq!(compute_energy_decay_per_sec(400.0), 0.0);
+        let d2000 = compute_energy_decay_per_sec(2000.0);
+        assert!(d2000 > 2.0 && d2000 < 2.5, "expected ~2.21/s at 2000 energy, got {d2000}");
+        let d4000 = compute_energy_decay_per_sec(4000.0);
+        assert!(d4000 > 6.5 && d4000 < 7.5, "expected ~6.95/s at 4000 energy, got {d4000}");
+    }
+
+    #[test]
+    fn attack_damage_scales_globally_and_breaks_high_energy_armor() {
+        let low = scale_attack_damage(20.0, 200.0);
+        assert!((low - 25.0).abs() < 1e-4, "expected 1.25x for low energy, got {low}");
+        let mid = scale_attack_damage(20.0, 2000.0);
+        assert!((mid - 31.0).abs() < 1e-4, "expected 1.55x at 2000 energy, got {mid}");
+        let capped = scale_attack_damage(20.0, 8000.0);
+        assert!((capped - 50.0).abs() < 1e-4, "expected 2.5x cap at 8000 energy, got {capped}");
     }
 }
