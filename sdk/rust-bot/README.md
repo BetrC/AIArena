@@ -167,3 +167,25 @@
 - **动态高价值中心区**：每 `75~110s` 随机迁移至新位置（提前 8s 预警），金球随新热点刷新。
 - **自动移动立柱**：6 根立柱以 `32~46 px/s` 自主巡航移动，`nearest_pillar` 每帧实时更新。
 - **永久武器与标准平衡**：拾取非默认武器后永久持有（`ammo=99`，直到更换或阵亡）；同玩家场上上限：黑洞 `1` 个、火海 `2` 片、星雷 `4` 颗；地面武器刷新间隔 `4.5~7.5s`（上限 `16` 把）。
+
+
+---
+
+## ABI v4 全量战场数据扩展（`MAILBOX_SIZE = 4096`，完全向后兼容 ABI v2/v3）
+
+声明 `abi_version() -> 4` 且信箱内存 `>= 4096` 字节后，除原有 `0..1504`（含敌机 `x, y, vx, vy, energy, radius, bot_id, is_ally` 与子弹 `x, y, vx, vy`）与 `1536..1552` 输出区保持不变外，主机每帧额外向 `1600..3488` 写入全量战场数据：
+
+| 偏移 (bytes) | 大小 | 内容说明 |
+|---|---|---|
+| `1600..1664` | 64B | 自身扩展与全局战局：`1600` weapon_level(u32), `1604` kill_streak(u32), `1608` combat_grace(f32), `1612` dash_timer(f32), `1616` orbit_ready_count(u32), `1620` max_speed(f32), `1624` accel(f32), `1628` center_x(f32), `1632` center_y(f32), `1636` center_radius(f32), `1640` next_center_x(f32, 无预警为 NaN), `1644` next_center_y(f32), `1648` center_shift_timer(f32), `1652` pillar_count(u32=8), `1656` nebula_count(u32=4), `1660` vortex_count(u32, ≤12) |
+| `1664..2176` | `16 × 32B` | **敌机扩展表**（与基础敌机数组同序）：`+0` weapon_id(u32), `+4` weapon_level(u32), `+8` aim_angle(f32), `+12` shield_remaining(f32), `+16` charge_progress(f32), `+20` kill_streak(u32), `+24` orbit_ready_count(u32), `+28` status_flags(u32: bit0 dashing, bit1 stealthed, bit2 revealed, bit3 decaying) |
+| `2176..2944` | `24 × 32B` | **子弹扩展表**（与基础子弹数组同序）：`+0` weapon_id(u32), `+4` damage(f32), `+8` pct_damage(f32), `+12` radius(f32), `+16` ttl(f32), `+20` aoe_radius(f32), `+24` owner_bot_id(u32), `+28` flags(u32: bit0 heavy, bit1 ignores_orbit, bit2 is_homing, bit3 is_ally_bullet, bit4 bounces, bit5 pierces) |
+| `2944..3104` | `8 × 20B` | **全部 8 根移动立柱**：`+0` x(f32), `+4` y(f32), `+8` r(f32), `+12` vx(f32), `+16` vy(f32) |
+| `3104..3152` | `4 × 12B` | **全部 4 个隐身星云**：`+0` x(f32), `+4` y(f32), `+8` r(f32) |
+| `3152..3488` | `12 × 28B` | **视野内黑洞/火海漩涡**：`+0` x(f32), `+4` y(f32), `+8` r(f32), `+12` ttl(f32), `+16` dps(f32), `+20` kind(u32: 0=黑洞 1=火海), `+24` owner_bot_id(u32) |
+
+### 加速度移动与 Dash 变向（v1.9）
+- **纯加速度移动 (`v = v + a * dt`)**：玩家只需控制移动方向 `move_angle`（`move_speed > 0` 即沿 `move_angle` 全额加速，`move_speed = 0` 时关闭引擎按阻尼滑行）。
+- **速度上限**：`base_speed = max(400 / (1 + sqrt(E) * 0.006), 270)`（100 血 `377 px/s`，2000 血 `315 px/s`，4000 血 `290 px/s`，保底 `270 px/s`）；加速度 `accel = base_speed * 2.8`。
+- **Dash 强行变向**：触发 Dash 瞬间强行将速度向量重定向至 `move_angle` 方向且初速 `base_speed * 2.35`，瞬间清除反方向惯性。
+- **碰撞伤害下调**：非队友碰撞伤害下调至 `7.0 + E * 0.006 + speed_bonus * 0.5`，碰撞冷却延长至 `0.50s`。

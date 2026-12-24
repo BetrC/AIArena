@@ -4,10 +4,12 @@ use wasmtime::{
 
 use crate::protocol::{
     ACTION_CHARGE, ACTION_DASH, ACTION_FIRE, ARENA_SIZE, BotDecision, BotVisionInput,
-    CURRENT_ABI_VERSION, FUEL_PER_TICK, MAILBOX_INPUT_OFFSET, MAILBOX_MIN_MEMORY,
-    MAILBOX_OUTPUT_OFFSET, MAILBOX_V2_WRITE_LEN, MAILBOX_V3_WRITE_LEN, MAX_BOT_MEMORY_BYTES,
-    MAX_VISIBLE_BULLETS, MAX_VISIBLE_ENEMIES, MAX_VISIBLE_ORBS, MAX_VISIBLE_WEAPON_PICKUPS,
-    MAX_WASM_BYTES, MIN_SUPPORTED_ABI_VERSION, arena_nebulae, arena_pillars,
+    CENTER_ZONE_RADIUS, CURRENT_ABI_VERSION, FUEL_PER_TICK, MAILBOX_INPUT_OFFSET,
+    MAILBOX_MIN_MEMORY, MAILBOX_OUTPUT_OFFSET, MAILBOX_V2_WRITE_LEN, MAILBOX_V3_WRITE_LEN,
+    MAILBOX_V4_EXT_OFFSET, MAILBOX_V4_MIN_MEMORY, MAILBOX_V4_WRITE_LEN, MAX_BOT_MEMORY_BYTES,
+    MAX_VISIBLE_BULLETS, MAX_VISIBLE_ENEMIES, MAX_VISIBLE_ORBS, MAX_VISIBLE_VORTICES,
+    MAX_VISIBLE_WEAPON_PICKUPS, MAX_WASM_BYTES, MIN_SUPPORTED_ABI_VERSION, VisiblePillar,
+    arena_nebulae, arena_pillars,
 };
 
 struct SandboxState {
@@ -163,6 +165,28 @@ impl WasmSandboxEngine {
             weapon_id: 0,
             weapon_ammo: 0,
             weapon_ttl: 0.0,
+            weapon_level: 1,
+            kill_streak: 0,
+            combat_grace: 0.0,
+            dash_timer: 0.0,
+            orbit_ready_count: 0,
+            max_speed: 377.0,
+            accel: 1056.0,
+            center_x: ARENA_SIZE * 0.5,
+            center_y: ARENA_SIZE * 0.5,
+            center_radius: CENTER_ZONE_RADIUS,
+            next_center_x: f32::NAN,
+            next_center_y: f32::NAN,
+            center_shift_timer: 80.0,
+            pillars: arena_pillars().map(|p| VisiblePillar {
+                x: p.x,
+                y: p.y,
+                r: p.r,
+                vx: 0.0,
+                vy: 0.0,
+            }),
+            nebulae: arena_nebulae(),
+            vortices: Vec::new(),
             weapon_pickups: Vec::new(),
             enemies: Vec::new(),
             bullets: Vec::new(),
@@ -181,18 +205,27 @@ impl WasmBotInstance {
     }
 
     pub fn run_tick(&mut self, input: &BotVisionInput) -> Result<BotDecision, String> {
-        let mut buffer = [0u8; MAILBOX_OUTPUT_OFFSET + 16];
+        let mut buffer = [0u8; MAILBOX_V4_WRITE_LEN];
         write_input_mailbox(&mut buffer, input, self.abi_version);
 
         // Write only up to the byte range defined by this bot's declared ABI version.
-        let input_len = if self.abi_version >= 3 {
+        let base_input_len = if self.abi_version >= 3 {
             MAILBOX_V3_WRITE_LEN
         } else {
             MAILBOX_V2_WRITE_LEN
         };
         self.memory
-            .write(&mut self.store, self.mailbox_base, &buffer[..input_len])
+            .write(&mut self.store, self.mailbox_base, &buffer[..base_input_len])
             .map_err(|err| format!("写入视野信箱失败: {err}"))?;
+        if self.abi_version >= 4 {
+            self.memory
+                .write(
+                    &mut self.store,
+                    self.mailbox_base + MAILBOX_V4_EXT_OFFSET,
+                    &buffer[MAILBOX_V4_EXT_OFFSET..MAILBOX_V4_WRITE_LEN],
+                )
+                .map_err(|err| format!("写入 ABI v4 扩展信箱失败: {err}"))?;
+        }
         self.memory
             .write(
                 &mut self.store,
@@ -243,8 +276,8 @@ impl WasmBotInstance {
 
 fn mailbox_size_for_abi(abi_version: u32) -> usize {
     match abi_version {
-        2 => MAILBOX_MIN_MEMORY,
-        _ => MAILBOX_MIN_MEMORY,
+        2 | 3 => MAILBOX_MIN_MEMORY,
+        _ => MAILBOX_V4_MIN_MEMORY,
     }
 }
 
@@ -349,6 +382,82 @@ fn write_input_mailbox(buf: &mut [u8], input: &BotVisionInput, abi_version: u32)
             offset += 16;
         }
     }
+
+    if abi_version >= 4 {
+        let vortex_count = input.vortices.len().min(MAX_VISIBLE_VORTICES);
+        write_u32(buf, 1600, input.weapon_level);
+        write_u32(buf, 1604, input.kill_streak);
+        write_f32(buf, 1608, input.combat_grace);
+        write_f32(buf, 1612, input.dash_timer);
+        write_u32(buf, 1616, input.orbit_ready_count);
+        write_f32(buf, 1620, input.max_speed);
+        write_f32(buf, 1624, input.accel);
+        write_f32(buf, 1628, input.center_x);
+        write_f32(buf, 1632, input.center_y);
+        write_f32(buf, 1636, input.center_radius);
+        write_f32(buf, 1640, input.next_center_x);
+        write_f32(buf, 1644, input.next_center_y);
+        write_f32(buf, 1648, input.center_shift_timer);
+        write_u32(buf, 1652, input.pillars.len() as u32);
+        write_u32(buf, 1656, input.nebulae.len() as u32);
+        write_u32(buf, 1660, vortex_count as u32);
+
+        let mut offset = 1664;
+        for enemy in input.enemies.iter().take(enemy_count) {
+            write_u32(buf, offset, enemy.weapon_id);
+            write_u32(buf, offset + 4, enemy.weapon_level);
+            write_f32(buf, offset + 8, enemy.aim_angle);
+            write_f32(buf, offset + 12, enemy.shield_remaining);
+            write_f32(buf, offset + 16, enemy.charge_progress);
+            write_u32(buf, offset + 20, enemy.kill_streak);
+            write_u32(buf, offset + 24, enemy.orbit_ready_count);
+            write_u32(buf, offset + 28, enemy.status_flags);
+            offset += 32;
+        }
+
+        offset = 2176;
+        for bullet in input.bullets.iter().take(bullet_count) {
+            write_u32(buf, offset, bullet.weapon_id);
+            write_f32(buf, offset + 4, bullet.damage);
+            write_f32(buf, offset + 8, bullet.pct_damage);
+            write_f32(buf, offset + 12, bullet.radius);
+            write_f32(buf, offset + 16, bullet.ttl);
+            write_f32(buf, offset + 20, bullet.aoe_radius);
+            write_u32(buf, offset + 24, bullet.owner_bot_id);
+            write_u32(buf, offset + 28, bullet.flags);
+            offset += 32;
+        }
+
+        offset = 2944;
+        for pillar in &input.pillars {
+            write_f32(buf, offset, pillar.x);
+            write_f32(buf, offset + 4, pillar.y);
+            write_f32(buf, offset + 8, pillar.r);
+            write_f32(buf, offset + 12, pillar.vx);
+            write_f32(buf, offset + 16, pillar.vy);
+            offset += 20;
+        }
+
+        offset = 3104;
+        for nebula in &input.nebulae {
+            write_f32(buf, offset, nebula.x);
+            write_f32(buf, offset + 4, nebula.y);
+            write_f32(buf, offset + 8, nebula.r);
+            offset += 12;
+        }
+
+        offset = 3152;
+        for vortex in input.vortices.iter().take(vortex_count) {
+            write_f32(buf, offset, vortex.x);
+            write_f32(buf, offset + 4, vortex.y);
+            write_f32(buf, offset + 8, vortex.r);
+            write_f32(buf, offset + 12, vortex.ttl);
+            write_f32(buf, offset + 16, vortex.dps);
+            write_u32(buf, offset + 20, vortex.kind);
+            write_u32(buf, offset + 24, vortex.owner_bot_id);
+            offset += 28;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -381,6 +490,28 @@ mod tests {
             weapon_id: 2,
             weapon_ammo: 5,
             weapon_ttl: 18.5,
+            weapon_level: 3,
+            kill_streak: 4,
+            combat_grace: 2.5,
+            dash_timer: 0.0,
+            orbit_ready_count: 2,
+            max_speed: 350.0,
+            accel: 980.0,
+            center_x: 3200.0,
+            center_y: 3200.0,
+            center_radius: CENTER_ZONE_RADIUS,
+            next_center_x: 2400.0,
+            next_center_y: 2600.0,
+            center_shift_timer: 6.5,
+            pillars: arena_pillars().map(|p| VisiblePillar {
+                x: p.x,
+                y: p.y,
+                r: p.r,
+                vx: 12.0,
+                vy: -8.0,
+            }),
+            nebulae: arena_nebulae(),
+            vortices: Vec::new(),
             weapon_pickups: Vec::new(),
             enemies: Vec::new(),
             bullets: Vec::new(),
@@ -541,5 +672,84 @@ mod tests {
         .unwrap();
         let err = engine.validate_and_instantiate(&unsupported_v99).err().unwrap();
         assert!(err.contains("不支持的协议版本"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn abi_v4_exposes_enemy_weapon_bullet_damage_and_world_fields() {
+        let engine = WasmSandboxEngine::new().unwrap();
+        let wasm = wat::parse_str(
+            r#"
+            (module
+              (memory (export "memory") 1)
+              (func (export "abi_version") (result i32) (i32.const 4))
+              (func (export "mailbox_ptr") (result i32) (i32.const 0))
+              (func (export "tick")
+                ;; move_angle = enemy[0].weapon_id as f32 (offset 1664)
+                (f32.store offset=1536 (i32.const 0)
+                  (f32.convert_i32_u (i32.load offset=1664 (i32.const 0))))
+                ;; move_speed = 1.0
+                (f32.store offset=1540 (i32.const 0) (f32.const 1.0))
+                ;; aim_angle = bullet[0].damage (offset 2180)
+                (f32.store offset=1544 (i32.const 0)
+                  (f32.load offset=2180 (i32.const 0)))
+                ;; actions = 1 if bullet[0].weapon_id == 2 && vortex_count == 1
+                (i32.store offset=1548 (i32.const 0)
+                  (i32.and
+                    (i32.eq (i32.load offset=2176 (i32.const 0)) (i32.const 2))
+                    (i32.eq (i32.load offset=1660 (i32.const 0)) (i32.const 1))))
+              )
+            )
+            "#,
+        )
+        .unwrap();
+
+        let mut bot = engine.validate_and_instantiate(&wasm).unwrap();
+        assert_eq!(bot.abi_version(), 4);
+        let mut input = sample_input(10);
+        input.enemies.push(crate::protocol::VisibleEnemy {
+            x: 1300.0,
+            y: 1200.0,
+            vx: 80.0,
+            vy: -40.0,
+            energy: 500.0,
+            radius: 30.0,
+            bot_id: 99,
+            is_ally: false,
+            weapon_id: 8,
+            weapon_level: 3,
+            aim_angle: 0.5,
+            shield_remaining: 0.0,
+            charge_progress: 0.0,
+            kill_streak: 2,
+            orbit_ready_count: 2,
+            status_flags: 0,
+        });
+        input.bullets.push(crate::protocol::VisibleBullet {
+            x: 1250.0,
+            y: 1200.0,
+            vx: -1850.0,
+            vy: 0.0,
+            weapon_id: 2,
+            damage: 44.0,
+            pct_damage: 0.045,
+            radius: 10.9,
+            ttl: 0.5,
+            aoe_radius: 0.0,
+            owner_bot_id: 99,
+            flags: 1,
+        });
+        input.vortices.push(crate::protocol::VisibleVortex {
+            x: 1400.0,
+            y: 1200.0,
+            r: 220.0,
+            ttl: 2.0,
+            dps: 24.0,
+            kind: 0,
+            owner_bot_id: 99,
+        });
+        let dec = bot.run_tick(&input).unwrap();
+        assert!((dec.move_angle - 8.0).abs() < 1e-4);
+        assert!((dec.aim_angle - 44.0).abs() < 1e-4);
+        assert!(dec.fire);
     }
 }

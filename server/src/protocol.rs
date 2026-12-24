@@ -9,17 +9,21 @@ pub const MAX_WASM_BYTES: usize = 512 * 1024;
 pub const MAX_BOT_MEMORY_BYTES: usize = 2 * 1024 * 1024;
 pub const FUEL_PER_TICK: u64 = 300_000;
 
-pub const CURRENT_ABI_VERSION: u32 = 3;
+pub const CURRENT_ABI_VERSION: u32 = 4;
 pub const MIN_SUPPORTED_ABI_VERSION: u32 = 2;
 pub const MAILBOX_INPUT_OFFSET: usize = 0;
 pub const MAILBOX_V2_WRITE_LEN: usize = 1392;
 pub const MAILBOX_V3_WRITE_LEN: usize = 1504;
 pub const MAILBOX_OUTPUT_OFFSET: usize = 1536;
 pub const MAILBOX_MIN_MEMORY: usize = 1600;
+pub const MAILBOX_V4_EXT_OFFSET: usize = 1600;
+pub const MAILBOX_V4_WRITE_LEN: usize = 3488;
+pub const MAILBOX_V4_MIN_MEMORY: usize = 4096;
 pub const MAX_VISIBLE_ENEMIES: usize = 16;
 pub const MAX_VISIBLE_BULLETS: usize = 24;
 pub const MAX_VISIBLE_ORBS: usize = 32;
 pub const MAX_VISIBLE_WEAPON_PICKUPS: usize = 6;
+pub const MAX_VISIBLE_VORTICES: usize = 12;
 
 pub const WEAPON_PULSE: u8 = 0;
 pub const WEAPON_SHOTGUN: u8 = 1;
@@ -110,6 +114,14 @@ pub struct VisibleEnemy {
     pub radius: f32,
     pub bot_id: u32,
     pub is_ally: bool,
+    pub weapon_id: u32,
+    pub weapon_level: u32,
+    pub aim_angle: f32,
+    pub shield_remaining: f32,
+    pub charge_progress: f32,
+    pub kill_streak: u32,
+    pub orbit_ready_count: u32,
+    pub status_flags: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -118,6 +130,14 @@ pub struct VisibleBullet {
     pub y: f32,
     pub vx: f32,
     pub vy: f32,
+    pub weapon_id: u32,
+    pub damage: f32,
+    pub pct_damage: f32,
+    pub radius: f32,
+    pub ttl: f32,
+    pub aoe_radius: f32,
+    pub owner_bot_id: u32,
+    pub flags: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -133,6 +153,26 @@ pub struct VisibleWeaponPickup {
     pub y: f32,
     pub weapon_id: u32,
     pub ttl: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VisiblePillar {
+    pub x: f32,
+    pub y: f32,
+    pub r: f32,
+    pub vx: f32,
+    pub vy: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VisibleVortex {
+    pub x: f32,
+    pub y: f32,
+    pub r: f32,
+    pub ttl: f32,
+    pub dps: f32,
+    pub kind: u32,
+    pub owner_bot_id: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -161,6 +201,22 @@ pub struct BotVisionInput {
     pub weapon_id: u32,
     pub weapon_ammo: u32,
     pub weapon_ttl: f32,
+    pub weapon_level: u32,
+    pub kill_streak: u32,
+    pub combat_grace: f32,
+    pub dash_timer: f32,
+    pub orbit_ready_count: u32,
+    pub max_speed: f32,
+    pub accel: f32,
+    pub center_x: f32,
+    pub center_y: f32,
+    pub center_radius: f32,
+    pub next_center_x: f32,
+    pub next_center_y: f32,
+    pub center_shift_timer: f32,
+    pub pillars: [VisiblePillar; 8],
+    pub nebulae: [CircleZone; 4],
+    pub vortices: Vec<VisibleVortex>,
     pub weapon_pickups: Vec<VisibleWeaponPickup>,
     pub enemies: Vec<VisibleEnemy>,
     pub bullets: Vec<VisibleBullet>,

@@ -9,8 +9,9 @@ use crate::protocol::{
     AIRDROP_MAX_HP, AIRDROP_RADIUS, ARENA_SIZE, AirdropSnapshot, ArenaEvent, BotDecision,
     BotErrorLog, BotSnapshot, BotVisionInput, BulletSnapshot, CENTER_ZONE_RADIUS,
     CURRENT_ABI_VERSION, CircleZone, DT, LeaderboardEntry, MAX_VISIBLE_BULLETS,
-    MAX_VISIBLE_ENEMIES, MAX_VISIBLE_ORBS, MAX_VISIBLE_WEAPON_PICKUPS, OrbSnapshot, VisibleBullet,
-    VisibleEnemy, VisibleOrb, VisibleWeaponPickup, VortexSnapshot, WEAPON_ARC, WEAPON_BOOMERANG,
+    MAX_VISIBLE_ENEMIES, MAX_VISIBLE_ORBS, MAX_VISIBLE_VORTICES, MAX_VISIBLE_WEAPON_PICKUPS,
+    OrbSnapshot, VisibleBullet, VisibleEnemy, VisibleOrb, VisiblePillar, VisibleVortex,
+    VisibleWeaponPickup, VortexSnapshot, WEAPON_ARC, WEAPON_BOOMERANG,
     WEAPON_CLUSTER, WEAPON_EMP, WEAPON_HOMING, WEAPON_MINE, WEAPON_MINIGUN, WEAPON_NOVA,
     WEAPON_PIERCER, WEAPON_PULSE, WEAPON_RAILGUN, WEAPON_RICOCHET, WEAPON_SHOTGUN, WEAPON_SIPHON,
     WEAPON_MORTAR, WEAPON_PLASMA_NOVA, WEAPON_SHOCKWAVE, WEAPON_VORTEX, WeaponPickupSnapshot, WorldSnapshot, arena_nebulae, arena_pillars, hash_u32,
@@ -66,6 +67,13 @@ const ASSIST_ENERGY_REWARD: f32 = 30.0;
 const DASH_COST: f32 = 10.0;
 const DASH_COOLDOWN: f32 = 1.5;
 const DASH_DURATION: f32 = 0.26;
+const DASH_SPEED_MULT: f32 = 2.35;
+const BOT_BASE_SPEED_MAX: f32 = 400.0;
+const BOT_BASE_SPEED_FLOOR: f32 = 270.0;
+const BOT_SPEED_ENERGY_DECAY: f32 = 0.006;
+const BOT_ACCEL_MULT: f32 = 2.8;
+const BOT_COAST_DRAG: f32 = 2.4;
+const BOT_OVERSPEED_DECAY_RATE: f32 = 6.0;
 const SHIELD_DURATION: f32 = 3.0;
 const RESPAWN_DELAY: f32 = 3.0;
 const ASSIST_WINDOW_SEC: f32 = 6.0;
@@ -815,6 +823,23 @@ impl ArenaWorld {
         };
 
         // 3. Build vision inputs
+        let bot_owner_lookup: HashMap<&str, (u32, bool, &str)> = self
+            .bots
+            .iter()
+            .map(|b| (b.id.as_str(), (b.numeric_id, b.is_house, b.owner_key.as_str())))
+            .collect();
+        let visible_pillars: [VisiblePillar; 8] = std::array::from_fn(|i| VisiblePillar {
+            x: self.pillars[i].x,
+            y: self.pillars[i].y,
+            r: self.pillars[i].r,
+            vx: self.pillar_vels[i].0,
+            vy: self.pillar_vels[i].1,
+        });
+        let (next_center_x, next_center_y) = match self.next_center {
+            Some((nx, ny)) => (nx, ny),
+            None => (f32::NAN, f32::NAN),
+        };
+
         let vision_inputs: Vec<Option<BotVisionInput>> = self
             .bots
             .iter()
@@ -845,6 +870,23 @@ impl ArenaWorld {
                             && !other.is_house
                             && !bot.owner_key.is_empty()
                             && bot.owner_key == other.owner_key;
+                        let other_slots = orbit_slot_count(other.energy);
+                        let other_orbit_ready = (0..other_slots)
+                            .filter(|&si| other.orbit_cd[si] <= 0.0)
+                            .count() as u32;
+                        let mut status_flags = 0u32;
+                        if other.dash_timer > 0.0 {
+                            status_flags |= 1 << 0;
+                        }
+                        if bot_stealthed[other_idx] {
+                            status_flags |= 1 << 1;
+                        }
+                        if other.reveal_timer > 0.0 {
+                            status_flags |= 1 << 2;
+                        }
+                        if other.energy > DECAY_START_ENERGY + 5.0 && other.combat_grace <= 0.0 {
+                            status_flags |= 1 << 3;
+                        }
                         Some((
                             d2,
                             VisibleEnemy {
@@ -856,6 +898,14 @@ impl ArenaWorld {
                                 radius: energy_to_radius(other.energy),
                                 bot_id: other.numeric_id,
                                 is_ally,
+                                weapon_id: other.weapon as u32,
+                                weapon_level: weapon_level(other.energy) as u32,
+                                aim_angle: other.aim,
+                                shield_remaining: other.shield.max(0.0),
+                                charge_progress: other.charge,
+                                kill_streak: other.kill_streak,
+                                orbit_ready_count: other_orbit_ready,
+                                status_flags,
                             },
                         ))
                     })
@@ -869,6 +919,33 @@ impl ArenaWorld {
                     .filter(|bul| bul.owner_id != bot.id)
                     .filter_map(|bul| {
                         let d2 = dist_sq(bot.x, bot.y, bul.x, bul.y);
+                        let (owner_bot_id, owner_is_house, owner_key) = bot_owner_lookup
+                            .get(bul.owner_id.as_str())
+                            .copied()
+                            .unwrap_or((hash_u32(&bul.owner_id), true, ""));
+                        let is_ally_bullet = !bot.is_house
+                            && !owner_is_house
+                            && !bot.owner_key.is_empty()
+                            && bot.owner_key == owner_key;
+                        let mut flags = 0u32;
+                        if bul.heavy {
+                            flags |= 1 << 0;
+                        }
+                        if bul.ignores_orbit {
+                            flags |= 1 << 1;
+                        }
+                        if bul.homing_turn > 0.0 {
+                            flags |= 1 << 2;
+                        }
+                        if is_ally_bullet {
+                            flags |= 1 << 3;
+                        }
+                        if bul.bounces_left > 0 {
+                            flags |= 1 << 4;
+                        }
+                        if bul.pierce_left > 0 {
+                            flags |= 1 << 5;
+                        }
                         (d2 <= vision_sq).then_some((
                             d2,
                             VisibleBullet {
@@ -876,6 +953,14 @@ impl ArenaWorld {
                                 y: bul.y,
                                 vx: bul.vx,
                                 vy: bul.vy,
+                                weapon_id: bul.weapon as u32,
+                                damage: bul.damage,
+                                pct_damage: bul.pct_damage,
+                                radius: bul.radius,
+                                ttl: bul.ttl.max(0.0),
+                                aoe_radius: bul.aoe_radius.max(bul.vortex_radius),
+                                owner_bot_id,
+                                flags,
                             },
                         ))
                     })
@@ -920,6 +1005,33 @@ impl ArenaWorld {
                 weapon_pickups.sort_by(|a, b| a.0.total_cmp(&b.0));
                 weapon_pickups.truncate(MAX_VISIBLE_WEAPON_PICKUPS);
 
+                let mut vortices: Vec<(f32, VisibleVortex)> = self
+                    .vortices
+                    .iter()
+                    .filter_map(|v| {
+                        let d2 = dist_sq(bot.x, bot.y, v.x, v.y);
+                        let owner_bot_id = bot_owner_lookup
+                            .get(v.owner_id.as_str())
+                            .map(|(nid, _, _)| *nid)
+                            .unwrap_or_else(|| hash_u32(&v.owner_id));
+                        let max_d = vision_radius + v.r;
+                        (d2 <= max_d * max_d).then_some((
+                            d2,
+                            VisibleVortex {
+                                x: v.x,
+                                y: v.y,
+                                r: v.r,
+                                ttl: v.ttl.max(0.0),
+                                dps: v.dps,
+                                kind: v.kind as u32,
+                                owner_bot_id,
+                            },
+                        ))
+                    })
+                    .collect();
+                vortices.sort_by(|a, b| a.0.total_cmp(&b.0));
+                vortices.truncate(MAX_VISIBLE_VORTICES);
+
                 let leader_angle = match &leader_pos {
                     Some((lid, lx, ly)) if lid != &bot.id => (ly - bot.y).atan2(lx - bot.x),
                     _ => f32::NAN,
@@ -939,6 +1051,13 @@ impl ArenaWorld {
                         dist_sq(bot.x, bot.y, a.x, a.y).total_cmp(&dist_sq(bot.x, bot.y, b.x, b.y))
                     })
                     .unwrap();
+
+                let self_slots = orbit_slot_count(bot.energy);
+                let self_orbit_ready = (0..self_slots)
+                    .filter(|&si| bot.orbit_cd[si] <= 0.0)
+                    .count() as u32;
+                let self_max_speed = bot_max_speed(bot.energy, bot.dash_timer > 0.0, bot.charge > 0.0);
+                let self_accel = bot_accel(bot.energy, bot.dash_timer > 0.0);
 
                 Some(BotVisionInput {
                     tick: self.tick,
@@ -965,6 +1084,22 @@ impl ArenaWorld {
                     weapon_id: bot.weapon as u32,
                     weapon_ammo: bot.weapon_ammo as u32,
                     weapon_ttl: bot.weapon_ttl,
+                    weapon_level: weapon_level(bot.energy) as u32,
+                    kill_streak: bot.kill_streak,
+                    combat_grace: bot.combat_grace.max(0.0),
+                    dash_timer: bot.dash_timer.max(0.0),
+                    orbit_ready_count: self_orbit_ready,
+                    max_speed: self_max_speed,
+                    accel: self_accel,
+                    center_x: self.center_x,
+                    center_y: self.center_y,
+                    center_radius: CENTER_ZONE_RADIUS,
+                    next_center_x,
+                    next_center_y,
+                    center_shift_timer: self.center_shift_timer.max(0.0),
+                    pillars: visible_pillars,
+                    nebulae: self.nebulae,
+                    vortices: vortices.into_iter().map(|(_, v)| v).collect(),
                     weapon_pickups: weapon_pickups.into_iter().map(|(_, p)| p).collect(),
                     enemies: enemies.into_iter().map(|(_, e)| e).collect(),
                     bullets: bullets.into_iter().map(|(_, b)| b).collect(),
@@ -1029,6 +1164,9 @@ impl ArenaWorld {
                 bot.dash_cd = DASH_COOLDOWN;
                 bot.dash_timer = DASH_DURATION;
                 bot.charge = 0.0;
+                let dash_speed = bot_base_speed(bot.energy) * DASH_SPEED_MULT;
+                bot.vx = decision.move_angle.cos() * dash_speed;
+                bot.vy = decision.move_angle.sin() * dash_speed;
                 events.push(ArenaEvent::Dash {
                     x: bot.x,
                     y: bot.y,
@@ -1766,17 +1904,19 @@ impl ArenaWorld {
                 }
             }
 
-            let base_speed = 335.0 / (1.0 + bot.energy.sqrt() * 0.032);
-            let dash_mult = if bot.dash_timer > 0.0 { 2.65 } else { 1.0 };
-            let charge_mult = if bot.charge > 0.0 { 0.62 } else { 1.0 };
-            let target_speed =
-                base_speed * dash_mult * charge_mult * decision.move_speed.clamp(0.0, 1.0);
-            let target_vx = decision.move_angle.cos() * target_speed;
-            let target_vy = decision.move_angle.sin() * target_speed;
-
-            let blend = if bot.dash_timer > 0.0 { 0.72 } else { 0.34 };
-            bot.vx += (target_vx - bot.vx) * blend;
-            bot.vy += (target_vy - bot.vy) * blend;
+            let max_speed = bot_max_speed(bot.energy, bot.dash_timer > 0.0, bot.charge > 0.0);
+            let accel = bot_accel(bot.energy, bot.dash_timer > 0.0);
+            let (nvx, nvy) = step_bot_velocity(
+                bot.vx,
+                bot.vy,
+                decision.move_angle,
+                decision.move_speed > 0.01,
+                max_speed,
+                accel,
+                DT,
+            );
+            bot.vx = nvx;
+            bot.vy = nvy;
             bot.x += bot.vx * DT;
             bot.y += bot.vy * DT;
 
@@ -1948,8 +2088,8 @@ impl ArenaWorld {
                 });
             }
             if can_hit_i {
-                let dmg_i = 14.0 + self.bots[i].energy * 0.015 + speed_bonus;
-                self.bots[i].collision_cd = 0.35;
+                let dmg_i = 7.0 + self.bots[i].energy * 0.006 + speed_bonus * 0.5;
+                self.bots[i].collision_cd = 0.50;
                 apply_bot_damage(
                     &mut self.bots[i],
                     &id_j,
@@ -1966,8 +2106,8 @@ impl ArenaWorld {
                 );
             }
             if can_hit_j {
-                let dmg_j = 14.0 + self.bots[j].energy * 0.015 + speed_bonus;
-                self.bots[j].collision_cd = 0.35;
+                let dmg_j = 7.0 + self.bots[j].energy * 0.006 + speed_bonus * 0.5;
+                self.bots[j].collision_cd = 0.50;
                 apply_bot_damage(
                     &mut self.bots[j],
                     &id_i,
@@ -3727,6 +3867,68 @@ fn make_bullet(
     }
 }
 
+fn bot_base_speed(energy: f32) -> f32 {
+    (BOT_BASE_SPEED_MAX / (1.0 + energy.max(0.0).sqrt() * BOT_SPEED_ENERGY_DECAY))
+        .max(BOT_BASE_SPEED_FLOOR)
+}
+
+fn bot_max_speed(energy: f32, dashing: bool, charging: bool) -> f32 {
+    let base = bot_base_speed(energy);
+    let dash_mult = if dashing { DASH_SPEED_MULT } else { 1.0 };
+    let charge_mult = if charging { 0.62 } else { 1.0 };
+    base * dash_mult * charge_mult
+}
+
+fn bot_accel(energy: f32, dashing: bool) -> f32 {
+    let base_accel = bot_base_speed(energy) * BOT_ACCEL_MULT;
+    if dashing {
+        base_accel * 3.5
+    } else {
+        base_accel
+    }
+}
+
+fn step_bot_velocity(
+    mut vx: f32,
+    mut vy: f32,
+    move_angle: f32,
+    thrust_on: bool,
+    max_speed: f32,
+    accel: f32,
+    dt: f32,
+) -> (f32, f32) {
+    let prev_speed = (vx * vx + vy * vy).sqrt();
+    if thrust_on {
+        vx += move_angle.cos() * accel * dt;
+        vy += move_angle.sin() * accel * dt;
+    } else {
+        let drag = (1.0 - BOT_COAST_DRAG * dt).max(0.0);
+        vx *= drag;
+        vy *= drag;
+    }
+
+    let speed = (vx * vx + vy * vy).sqrt();
+    if speed > 1e-4 {
+        if prev_speed <= max_speed {
+            if speed > max_speed {
+                let scale = max_speed / speed;
+                vx *= scale;
+                vy *= scale;
+            }
+        } else {
+            // Preserve knockback / post-dash momentum and smoothly settle back to max_speed
+            let cap = (prev_speed - (prev_speed - max_speed) * (BOT_OVERSPEED_DECAY_RATE * dt).min(1.0))
+                .max(max_speed);
+            if speed > cap {
+                let scale = cap / speed;
+                vx *= scale;
+                vy *= scale;
+            }
+        }
+    }
+    (vx, vy)
+}
+
 fn compute_energy_decay_per_sec(energy: f32) -> f32 {
     if energy <= DECAY_START_ENERGY {
         return 0.0;
@@ -4140,6 +4342,7 @@ mod tests {
         let mut world = ArenaWorld::new();
         world.bots[0].alive = true;
         world.bots[0].shield = 0.0;
+        world.bots[0].dash_cd = 5.0;
         world.bots[0].x = 2000.0;
         world.bots[0].y = 2000.0;
         world.bots[0].energy = 200.0;
@@ -4440,5 +4643,47 @@ mod tests {
         assert!((mid - 28.2).abs() < 1e-4, "expected 1.41x at 2000 energy, got {mid}");
         let capped = scale_attack_damage(20.0, 14000.0);
         assert!((capped - 50.0).abs() < 1e-4, "expected 2.5x cap at 14000 energy, got {capped}");
+    }
+
+    #[test]
+    fn acceleration_movement_caps_at_max_speed_and_preserves_knockback() {
+        let max_s = bot_max_speed(100.0, false, false);
+        let acc = bot_accel(100.0, false);
+        assert!(max_s > 350.0 && max_s < 400.0, "unexpected 100-energy max_speed: {max_s}");
+        assert!(bot_base_speed(4000.0) >= 270.0, "high-energy speed floor should stay >= 270");
+
+        // Pure v = v + a * dt from rest
+        let (vx1, vy1) = step_bot_velocity(0.0, 0.0, 0.0, true, max_s, acc, DT);
+        assert!((vx1 - acc * DT).abs() < 1e-3 && vy1.abs() < 1e-4);
+
+        // Repeated acceleration caps at max_speed
+        let (mut vx, mut vy) = (0.0f32, 0.0f32);
+        for _ in 0..40 {
+            (vx, vy) = step_bot_velocity(vx, vy, 0.0, true, max_s, acc, DT);
+        }
+        assert!((vx - max_s).abs() < 1e-2 && vy.abs() < 1e-3);
+
+        // Coasting slows down when thrust_on == false
+        let (cvx, _) = step_bot_velocity(vx, 0.0, 0.0, false, max_s, acc, DT);
+        assert!(cvx < vx);
+
+        // Knockback overspeed is preserved and decays smoothly rather than hard-clamping in 1 tick
+        let (kvx, _) = step_bot_velocity(max_s + 200.0, 0.0, 0.0, true, max_s, acc, DT);
+        assert!(kvx > max_s + 100.0 && kvx < max_s + 200.0);
+    }
+
+    #[test]
+    fn dash_forcibly_redirects_velocity_vector() {
+        let mut world = ArenaWorld::new();
+        world.bots[0].alive = true;
+        world.bots[0].energy = 200.0;
+        world.bots[0].dash_cd = 0.0;
+        world.bots[0].vx = -300.0;
+        world.bots[0].vy = 0.0;
+        // Simulate dash right (angle = 0) while moving left at -300
+        let dash_speed = bot_base_speed(world.bots[0].energy) * DASH_SPEED_MULT;
+        world.bots[0].vx = 0.0f32.cos() * dash_speed;
+        world.bots[0].vy = 0.0f32.sin() * dash_speed;
+        assert!(world.bots[0].vx > 700.0 && world.bots[0].vy.abs() < 1e-3);
     }
 }

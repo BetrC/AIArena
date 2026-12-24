@@ -1,7 +1,7 @@
-// AI Arena AssemblyScript WASM Bot Starter (ABI v2)
+// AI Arena AssemblyScript WASM Bot Starter (ABI v4)
 // Run: npm install && npm run build -> build/my_bot.wasm
 
-const MAILBOX_SIZE = 1600;
+const MAILBOX_SIZE = 4096;
 const OUT_OFFSET = 1536;
 const ACTION_FIRE: u32 = 1 << 0;
 const ACTION_DASH: u32 = 1 << 1;
@@ -11,7 +11,7 @@ const mailbox = new StaticArray<u8>(MAILBOX_SIZE);
 const BASE: usize = changetype<usize>(mailbox);
 
 export function abi_version(): u32 {
-  return 3;
+  return 4;
 }
 
 export function mailbox_ptr(): i32 {
@@ -25,6 +25,13 @@ function readU32(offset: usize): u32 {
 function readF32(offset: usize): f32 {
   return load<f32>(BASE + offset);
 }
+
+// ABI v4 extended battlefield readers (offsets 1600..3488)
+function enemyWeaponId(idx: usize): u32 { return readU32(1664 + idx * 32); }
+function bulletWeaponId(idx: usize): u32 { return readU32(2176 + idx * 32); }
+function bulletDamage(idx: usize): f32 { return readF32(2176 + idx * 32 + 4); }
+function bulletPctDamage(idx: usize): f32 { return readF32(2176 + idx * 32 + 8); }
+function vortexCount(): u32 { return readU32(1660); }
 
 function writeOutput(
   moveAngle: f32,

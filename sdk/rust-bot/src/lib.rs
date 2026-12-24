@@ -1,11 +1,11 @@
-// AI Arena Rust WASM Bot Template (ABI v2)
+// AI Arena Rust WASM Bot Template (ABI v4)
 // Zero-setup compile (Win):  compile.bat  -> my_bot.wasm
 // Zero-setup compile (Mac):  ./compile.sh -> my_bot.wasm
 // Or directly upload src/lib.rs in the web UI!
 
 use std::ptr::addr_of_mut;
 
-const MAILBOX_SIZE: usize = 1600;
+const MAILBOX_SIZE: usize = 4096;
 const OUT_OFFSET: usize = 1536;
 const ACTION_FIRE: u32 = 1 << 0;
 const ACTION_DASH: u32 = 1 << 1;
@@ -15,7 +15,7 @@ static mut MAILBOX: [u8; MAILBOX_SIZE] = [0; MAILBOX_SIZE];
 
 #[no_mangle]
 pub extern "C" fn abi_version() -> u32 {
-    3
+    4
 }
 
 #[no_mangle]
@@ -37,6 +37,18 @@ fn read_u32(offset: usize) -> u32 {
 fn read_f32(offset: usize) -> f32 {
     f32::from_bits(read_u32(offset))
 }
+
+// ABI v4 extended battlefield readers (offsets 1600..3488)
+#[allow(dead_code)]
+fn enemy_weapon_id(idx: usize) -> u32 { read_u32(1664 + idx * 32) }
+#[allow(dead_code)]
+fn bullet_weapon_id(idx: usize) -> u32 { read_u32(2176 + idx * 32) }
+#[allow(dead_code)]
+fn bullet_damage(idx: usize) -> f32 { read_f32(2176 + idx * 32 + 4) }
+#[allow(dead_code)]
+fn bullet_pct_damage(idx: usize) -> f32 { read_f32(2176 + idx * 32 + 8) }
+#[allow(dead_code)]
+fn vortex_count() -> u32 { read_u32(1660) }
 
 fn write_output(
     move_angle: f32,

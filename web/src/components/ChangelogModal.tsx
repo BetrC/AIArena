@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, Copy, Sparkles, X } from 'lucide-react';
 import { copyTextToClipboard } from './BotDrawer';
 
-export const LATEST_CHANGELOG_VERSION = 'v1.8';
+export const LATEST_CHANGELOG_VERSION = 'v1.9';
 
 interface ChangelogEntry {
   version: string;
@@ -13,9 +13,19 @@ interface ChangelogEntry {
 
 const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v1.9',
+    title: 'ABI v4 全量战场视野 · 加速度惯性移动 · Dash 强行变向',
+    tag: '最新',
+    items: [
+      '升级 ABI v4（100% 兼容旧版 v2/v3 Bot）：向玩家 AI 全量暴露敌机速度/武器/等级/瞄准角/护盾/蓄力/连杀/卫星状态、所有子弹类型/伤害/百分比伤害/半径/AOE、8 根移动立柱速度、4 个星云、黑洞/火海漩涡及动态热区迁移预警',
+      '移动物理升级为纯加速度模型（v = v + a·dt）：玩家控方向即可全额加速，整体提升并放缓血量速度上限（100 血 377 px/s，4000 血 290 px/s，保底 270 px/s）',
+      'Dash 冲刺支持瞬间强行改变速度方向，直接清除反方向惯性实现急停变向躲弹',
+      '配合惯性移动同步下调战机碰撞伤害约 50% 并将碰撞冷却延长至 0.50s，近身缠斗不再轻易擦碰暴毙',
+    ],
+  },
+  {
     version: 'v1.8',
     title: '战斗平衡重调 · 大幅降衰减 · 高能破甲增伤 · 击杀赏金升级',
-    tag: '最新',
     items: [
       '高能自然衰减大幅降低约 85%：起征点从 260 提高至 400（400 以下零衰减），2000 分衰减由 18.8/s 降至 2.2/s，4000 分由 55.3/s 降至 7.0/s，脱战不再疯狂掉分',
       '全面提升攻击伤害并引入「高能破甲」：所有攻击基础伤害 +25%，且对能量 > 400 的目标每高出 1000 能量额外附加 +8% 承伤（破甲倍率上限 2x，综合最高 2.5x），保护低血新手的同时让高分大佬更易被集火击杀',
