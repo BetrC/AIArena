@@ -84,8 +84,8 @@ const AIRDROP_FIRST_DELAY: f32 = 8.0;
 const AIRDROP_INTERVAL: f32 = 25.0;
 const AIRDROP_WARN_SEC: f32 = 4.0;
 const AIRDROP_LIFE_SEC: f32 = 35.0;
-const AIRDROP_BOUNTY: f32 = 360.0;
-const AIRDROP_BREAKER_BONUS: f32 = 60.0;
+const AIRDROP_BOUNTY: f32 = 620.0;
+const AIRDROP_BREAKER_BONUS: f32 = 180.0;
 const MAX_ERROR_LOGS: usize = 20;
 
 enum BotBrain {
@@ -3367,14 +3367,15 @@ impl ArenaWorld {
 
         if let Some(breaker) = self.bots.iter_mut().find(|b| b.id == owner_id && b.alive) {
             breaker.energy += AIRDROP_BREAKER_BONUS;
+            breaker.combat_grace = COMBAT_GRACE_SEC;
             breaker.recent_peak_energy = breaker.recent_peak_energy.max(breaker.energy);
         }
 
         let mut rng = rand::thread_rng();
-        if rng.gen_bool(0.75) {
-            let drop_count = if rng.gen_bool(0.4) { 2 } else { 1 };
+        {
+            let drop_count = if rng.gen_bool(0.6) { 3 } else { 2 };
             for i in 0..drop_count {
-                if self.weapon_pickups.len() >= MAX_GROUND_WEAPONS + 4 {
+                if self.weapon_pickups.len() >= MAX_GROUND_WEAPONS + 6 {
                     break;
                 }
                 let weapon = if rng.gen_bool(0.75) {
@@ -3382,8 +3383,9 @@ impl ArenaWorld {
                 } else {
                     rng.gen_range(WEAPON_SHOTGUN..=WEAPON_PLASMA_NOVA)
                 };
-                let ang = rng.gen_range(0.0..std::f32::consts::TAU) + (i as f32) * std::f32::consts::PI;
-                let dist = rng.gen_range(42.0..78.0);
+                let ang = rng.gen_range(0.0..std::f32::consts::TAU)
+                    + (i as f32) * (std::f32::consts::TAU / drop_count as f32);
+                let dist = rng.gen_range(42.0..84.0);
                 let wx = (crate_x + ang.cos() * dist).clamp(100.0, ARENA_SIZE - 100.0);
                 let wy = (crate_y + ang.sin() * dist).clamp(100.0, ARENA_SIZE - 100.0);
                 let id = self.alloc_id();
@@ -4524,7 +4526,7 @@ mod tests {
         world.step();
 
         let breaker = world.bots.iter().find(|b| b.id == attacker_id).unwrap();
-        assert!(breaker.energy >= 155.0, "expected +60 breaker bonus, got {}", breaker.energy);
+        assert!(breaker.energy >= 275.0, "expected +180 breaker bonus, got {}", breaker.energy);
         assert!(world.orbs.len() > orbs_before, "expected 360 bounty orbs burst");
     }
 
