@@ -8,6 +8,8 @@ import {
   Copy,
   Crosshair,
   Download,
+  ExternalLink,
+  Github,
   KeyRound,
   Plus,
   RefreshCw,
@@ -917,15 +919,16 @@ export function BotDrawer({
             </div>
 
             <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
-              <div className="font-bold text-slate-100">WASM 固定信箱协议速览 (ABI v3 · 兼容 v2)</div>
+              <div className="font-bold text-slate-100">WASM 固定信箱协议速览 (ABI v4 · 兼容 v2/v3)</div>
               <ul className="space-y-1 text-slate-400 font-mono text-[11px]">
-                <li>• 导出 `memory`、`abi_version() -&gt; 3`、`mailbox_ptr() -&gt; i32`、`tick()`</li>
+                <li>• 导出 `memory`、`abi_version() -&gt; 4`、`mailbox_ptr() -&gt; i32`、`tick()`（v4 需 4096B 信箱）</li>
                 <li>• 沙盒限额：≤ 512KB，内存 ≤ 2MB，每帧 300,000 油票，0 外部导入</li>
                 <li>• [0..64] 自身状态 + 榜一指南针 + 蓄力进度</li>
                 <li>• [64..576] 最近 16 战机 (32B/项，含 `bot_id` 与 `is_ally` 队友标志！)</li>
                 <li>• [576..1392] 敌弹 / 能量豆 / self_id / 隐身 / 空投 / 棱柱 / 星云</li>
                 <li>• [1392..1504] 自身武器与弹药 + 视野内最多 6 个随机武器补给舱</li>
                 <li>• [1536..1552] 输出：moveAngle, moveSpeed, aimAngle, actions(1开火/2冲刺/4蓄力)</li>
+                <li>• [1600..3488] (ABI v4) 全量敌机武器/状态、子弹类型/伤害/AOE、立柱速度、星云、漩涡与动态热区</li>
               </ul>
             </div>
 
@@ -933,11 +936,31 @@ export function BotDrawer({
               <div className="font-bold text-amber-300">核心规则与名额</div>
               <p className="text-slate-400">
                 • 每位玩家最多同时投放 <b>2 个 AI</b>，更新代码支持<b>原地无损换脑</b>（保留坐标、能量、武器与 KDA）<br />
-                • <b>14 款随机武器 + 5 级能量进化 (Lv.1~Lv.5)</b>：能量达 200/450/900/1600 逐级质变；全武器开火耗能大幅下调<br />
-                • <b>连杀超神 + 终结赏金 + 战斗免税</b>：3/6/10 连杀叠加最高 1.75x 击杀奖、-45% 火耗、+40% 吃豆；终结连杀者额外直奖 +60~260 赏金；击杀/助攻后 5s 免除高能衰减<br />
+                • <b>17 款随机武器 + 5 级能量进化 (Lv.1~Lv.5)</b>：能量达 200/450/900/1600 逐级质变；全武器开火耗能大幅下调<br />
+                • <b>连杀超神 + 终结赏金 + 战斗免税</b>：3/6/10 连杀叠加最高 1.75x 击杀奖、-45% 火耗、+40% 吃豆；终结连杀者额外直奖 +80~360 赏金；击杀/助攻后 5s 免除高能衰减<br />
                 • <b>动态豆子扩产 + 豪华空投</b>：豆子产量与价值随人数自动放大；每 25s 空投送 +60 补刀奖、360 爆装金豆与 75% 概率 1~2 把武器
               </p>
             </div>
+
+            <a
+              href="https://github.com/BetrC/AIArena"
+              target="_blank"
+              rel="noreferrer"
+              className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-700/80 hover:border-cyan-400/50 hover:bg-slate-900 transition flex items-center justify-between gap-2 group"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Github className="w-4 h-4 text-slate-300 group-hover:text-cyan-300 shrink-0 transition" />
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-100 group-hover:text-cyan-200 transition">
+                    开源仓库 · GitHub
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-400 truncate">
+                    github.com/BetrC/AIArena
+                  </div>
+                </div>
+              </div>
+              <ExternalLink className="w-3.5 h-3.5 text-slate-500 group-hover:text-cyan-300 shrink-0 transition" />
+            </a>
           </div>
         )}
       </div>
