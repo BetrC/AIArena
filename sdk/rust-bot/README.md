@@ -186,6 +186,6 @@
 
 ### 加速度移动与 Dash 变向（v1.9）
 - **纯加速度移动 (`v = v + a * dt`)**：玩家只需控制移动方向 `move_angle`（`move_speed > 0` 即沿 `move_angle` 全额加速，`move_speed = 0` 时关闭引擎按阻尼滑行）。
-- **速度上限**：`base_speed = max(400 / (1 + sqrt(E) * 0.006), 270)`（100 血 `377 px/s`，2000 血 `315 px/s`，4000 血 `290 px/s`，保底 `270 px/s`）；加速度 `accel = base_speed * 2.8`。
+- **速度上限**：`base_speed = max(400 / (1 + sqrt(E) * 0.013), 200)`（100 血 `354 px/s`，2000 血 `253 px/s`，4000 血 `220 px/s`，保底 `200 px/s`）；加速度 `accel = base_speed * 2.8`。
 - **Dash 强行变向**：触发 Dash 瞬间强行将速度向量重定向至 `move_angle` 方向且初速 `base_speed * 2.35`，瞬间清除反方向惯性。
 - **碰撞伤害下调**：非队友碰撞伤害下调至 `7.0 + E * 0.006 + speed_bonus * 0.5`，碰撞冷却延长至 `0.50s`。

@@ -69,8 +69,8 @@ const DASH_COOLDOWN: f32 = 1.5;
 const DASH_DURATION: f32 = 0.26;
 const DASH_SPEED_MULT: f32 = 2.35;
 const BOT_BASE_SPEED_MAX: f32 = 400.0;
-const BOT_BASE_SPEED_FLOOR: f32 = 270.0;
-const BOT_SPEED_ENERGY_DECAY: f32 = 0.006;
+const BOT_BASE_SPEED_FLOOR: f32 = 200.0;
+const BOT_SPEED_ENERGY_DECAY: f32 = 0.013;
 const BOT_ACCEL_MULT: f32 = 2.8;
 const BOT_COAST_DRAG: f32 = 2.4;
 const BOT_OVERSPEED_DECAY_RATE: f32 = 6.0;
@@ -4649,8 +4649,10 @@ mod tests {
     fn acceleration_movement_caps_at_max_speed_and_preserves_knockback() {
         let max_s = bot_max_speed(100.0, false, false);
         let acc = bot_accel(100.0, false);
-        assert!(max_s > 350.0 && max_s < 400.0, "unexpected 100-energy max_speed: {max_s}");
-        assert!(bot_base_speed(4000.0) >= 270.0, "high-energy speed floor should stay >= 270");
+        assert!(max_s > 350.0 && max_s < 365.0, "unexpected 100-energy max_speed: {max_s}");
+        let s4000 = bot_base_speed(4000.0);
+        assert!(s4000 > 215.0 && s4000 < 225.0, "unexpected 4000-energy speed: {s4000}");
+        assert!((bot_base_speed(10000.0) - 200.0).abs() < 1e-4, "high-energy speed floor should be 200");
 
         // Pure v = v + a * dt from rest
         let (vx1, vy1) = step_bot_velocity(0.0, 0.0, 0.0, true, max_s, acc, DT);
